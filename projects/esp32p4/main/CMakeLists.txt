@@ -6,6 +6,8 @@ file(GLOB CHERRYRB_SOURCES "../../../CherryRB/*.c")
 set(SOURCES
     "main.c"
     "usb2uart.c"
+    "settings.c"
+    "console_cmds.c"
     "../../../dap_main.c"
     ${DAP_SOURCES}
     ${CHERRYRB_SOURCES}
@@ -20,6 +22,6 @@ set(include_dirs
 
 idf_component_register(SRCS ${SOURCES}
                        INCLUDE_DIRS ${include_dirs}
-                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer
+                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer nvs_flash console
                        WHOLE_ARCHIVE)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-const-variable -Wno-format -Wno-format-truncation -Wno-incompatible-pointer-types -Wno-maybe-uninitialized -Wno-type-limits)

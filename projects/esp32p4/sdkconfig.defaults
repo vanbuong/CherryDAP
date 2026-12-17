@@ -16,8 +16,15 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_FREERTOS_HZ=1000
 
-# app_main busy-polls the DAP/USB handlers
-# CONFIG_ESP_TASK_WDT_INIT is not set
+# Task watchdog: app_main subscribes itself and resets the chip if the DAP loop hangs
+# for 5 s. app_main busy-polls on CPU0, so the CPU0 idle task never runs and must not be
+# watched; the CPU1 idle task still is.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
 
 # Log console on UART0 (GPIO37/38, on-board USB-UART bridge)
 CONFIG_ESP_CONSOLE_UART_DEFAULT=y
