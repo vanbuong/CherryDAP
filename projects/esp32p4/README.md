@@ -33,7 +33,7 @@ and strapping pins (GPIO34..38).
 
 ## Build
 
-Requires ESP-IDF **v5.5 or newer** (needed for ESP32-P4 chip revision v3.x).
+Requires ESP-IDF **v6.1.1** or newer.
 
 ```bash
 cd projects/esp32p4

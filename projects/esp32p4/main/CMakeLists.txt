@@ -1,21 +1,25 @@
-# The following lines of boilerplate have to be in your project's CMakeLists
-# in this exact order for cmake to work correctly
-file(GLOB_RECURSE SOURCES
-    "usb2uart.c"
+# Plain GLOB (not GLOB_RECURSE): a recursive search from the repository root would also pick up
+# the copy of dap_main.c that the CherryUSB package ships in managed_components/.
+file(GLOB DAP_SOURCES "../../../DAP/Source/*.c")
+file(GLOB CHERRYRB_SOURCES "../../../CherryRB/*.c")
+
+set(SOURCES
     "main.c"
+    "usb2uart.c"
     "../../../dap_main.c"
-    "../../../DAP/Source/*.c"
-    "../../../CherryRB/*.c"
+    ${DAP_SOURCES}
+    ${CHERRYRB_SOURCES}
     )
 
-set(include_dirs 
+set(include_dirs
     "."
     "../../../"
     "../../../DAP/Include"
     "../../../CherryRB"
     )
+
 idf_component_register(SRCS ${SOURCES}
                        INCLUDE_DIRS ${include_dirs}
-                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer usb
+                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer
                        WHOLE_ARCHIVE)
-target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-const-variable -Wno-format -Wno-format-truncation -Wno-incompatible-pointer-types -Wno-maybe-uninitialized)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-const-variable -Wno-format -Wno-format-truncation -Wno-incompatible-pointer-types -Wno-maybe-uninitialized -Wno-type-limits)

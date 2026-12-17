@@ -1,8 +1,8 @@
 # ESP32-P4X-Function-EV-Board (ESP32-P4 chip revision v3.1+)
 CONFIG_IDF_TARGET="esp32p4"
 
-# The "X" board carries an ESP32-P4 v3.x chip. ESP-IDF v5.5 builds for <v3.0 by default,
-# such firmware does not boot on v3.x silicon, so select v3.x support explicitly.
+# The "X" board carries an ESP32-P4 v3.x chip. Firmware built for <v3.0 does not boot on
+# v3.x silicon, so select v3.x support explicitly instead of relying on the IDF default.
 # For the older ESP32-P4-Function-EV-Board (chip v1.x) drop these two lines.
 # CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
 CONFIG_ESP32P4_REV_MIN_300=y
