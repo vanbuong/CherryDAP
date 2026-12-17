@@ -19,5 +19,6 @@ CherryDAP is a DAPLink template based on [CherryUSB](https://github.com/sakumisu
 
 - [bl616](projects/bl616/README.md)
 - [esp32s3](projects/esp32s3/README.md)
+- [esp32p4 (ESP32-P4X-Function-EV-Board)](projects/esp32p4/README.md)
 - [HSLink-Lite](projects/HSLink-Lite/README.md)
 - [HSLink-Pro](projects/HSLink-Pro/README.md)

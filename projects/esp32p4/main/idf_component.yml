@@ -1,0 +1,6 @@
+## IDF Component Manager Manifest File
+dependencies:
+  cherry-embedded/cherryusb: "1.6.1"
+  ## ESP32-P4X (chip revision v3.x) needs ESP-IDF v5.5 or newer
+  idf:
+    version: ">=5.5.0"

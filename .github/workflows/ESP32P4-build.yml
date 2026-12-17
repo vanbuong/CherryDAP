@@ -1,0 +1,48 @@
+name: Build ESP32-P4
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'projects/esp32p4/**'
+      - 'DAP/**'
+      - 'CherryRB/**'
+      - 'dap_main.*'
+      - '.github/workflows/ESP32P4-build.yml'
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'projects/esp32p4/**'
+      - 'DAP/**'
+      - 'CherryRB/**'
+      - 'dap_main.*'
+      - '.github/workflows/ESP32P4-build.yml'
+
+jobs:
+  build_esp32p4:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Checkout CherryRB
+        run: git submodule update --init CherryRB
+
+      - name: Build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5
+          target: esp32p4
+          path: 'projects/esp32p4'
+
+      - name: Upload file
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32p4-build-artifact
+          path: |
+            projects/esp32p4/build/bootloader/bootloader.bin
+            projects/esp32p4/build/partition_table/partition-table.bin
+            projects/esp32p4/build/CherryDAP.bin
+            projects/esp32p4/build/flash_args
