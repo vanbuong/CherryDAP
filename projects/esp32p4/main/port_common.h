@@ -40,16 +40,22 @@
  * GPIO37/38 (UART0 console), GPIO53 (audio PA enable), GPIO54 (ESP32-C6 reset)
  * and GPIO34..38 (strapping pins).
  */
-#define PIN_SWCLK_TCK               ((gpio_num_t)g_settings.pins.swclk_tck)
-#define PIN_SWDIO_TMS               ((gpio_num_t)g_settings.pins.swdio_tms)
-#define PIN_TDI                     ((gpio_num_t)g_settings.pins.tdi)
-#define PIN_TDO                     ((gpio_num_t)g_settings.pins.tdo)
-#define PIN_nRESET                  ((gpio_num_t)g_settings.pins.nreset)
+#define PIN_SWCLK_TCK               (g_settings.pins.swclk_tck)
+#define PIN_SWDIO_TMS               (g_settings.pins.swdio_tms)
+#define PIN_TDI                     (g_settings.pins.tdi)
+#define PIN_TDO                     (g_settings.pins.tdo)
+#define PIN_nRESET                  (g_settings.pins.nreset)
+/* optional pins, PIN_NONE (-1) when not used */
+#define PIN_nTRST                   (g_settings.pins.ntrst)
+#define PIN_SWDIO_DIR               (g_settings.pins.swdio_dir)
 
 #define DAP_UART_TX                 ((gpio_num_t)g_settings.pins.uart_tx)
 #define DAP_UART_RX                 ((gpio_num_t)g_settings.pins.uart_rx)
 
 #define DAP_CPU_CLOCK 0U
+
+/* Firmware version (PROJECT_VER) for DAP_Info "Product Firmware Version"; returns length incl. NUL */
+uint8_t dap_get_firmware_version_string(char *str);
 
 /* Microsecond timestamp, matches TIMESTAMP_CLOCK (1 MHz) in DAP_config.h */
 static inline uint32_t dap_get_time_stamp(void)

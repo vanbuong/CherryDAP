@@ -19,6 +19,7 @@ static const char *NVS_NAMESPACE = "cherrydap";
 #define DEFAULT_PIN_nRESET    5
 #define DEFAULT_PIN_UART_TX   4
 #define DEFAULT_PIN_UART_RX   3
+#define DEFAULT_PIN_BUTTON    35 /* BOOT button on the EV board (strapping pin, plain input after boot) */
 
 /* UART0 console (log + config commands) on the on-board USB-UART bridge */
 #define CONSOLE_UART_TX_PIN 37
@@ -39,7 +40,27 @@ static const pin_key_t pin_keys[] = {
     { "pin_nreset", offsetof(dap_pins_t, nreset) },
     { "pin_uart_tx", offsetof(dap_pins_t, uart_tx) },
     { "pin_uart_rx", offsetof(dap_pins_t, uart_rx) },
+    { "pin_ntrst", offsetof(dap_pins_t, ntrst) },
+    { "pin_power", offsetof(dap_pins_t, power) },
+    { "pin_swdio_dir", offsetof(dap_pins_t, swdio_dir) },
+    { "pin_button", offsetof(dap_pins_t, button) },
+    { "pin_led", offsetof(dap_pins_t, led) },
 };
+
+typedef struct {
+    const char *key;
+    size_t offset;
+} u8_key_t;
+
+static const u8_key_t u8_keys[] = {
+    { "reset_mask", offsetof(dap_settings_t, reset_mask) },
+    { "reset_level", offsetof(dap_settings_t, reset_level) },
+    { "power_on", offsetof(dap_settings_t, power_on) },
+    { "led_enable", offsetof(dap_settings_t, led_enable) },
+    { "led_bright", offsetof(dap_settings_t, led_brightness) },
+};
+
+#define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
 
 void settings_set_defaults(dap_settings_t *s)
 {
@@ -51,16 +72,36 @@ void settings_set_defaults(dap_settings_t *s)
     s->pins.nreset = DEFAULT_PIN_nRESET;
     s->pins.uart_tx = DEFAULT_PIN_UART_TX;
     s->pins.uart_rx = DEFAULT_PIN_UART_RX;
+    s->pins.ntrst = PIN_NONE;
+    s->pins.power = PIN_NONE;
+    s->pins.swdio_dir = PIN_NONE;
+    s->pins.button = DEFAULT_PIN_BUTTON;
+    s->pins.led = PIN_NONE;
+    s->reset_mask = 1U << RESET_NRST;
+    s->reset_level = 0;
+    s->power_on = true;
+    s->led_enable = true;
+    s->led_brightness = 30;
 }
 
 esp_err_t settings_validate_pins(const dap_pins_t *pins, const char **why)
 {
     const int8_t *p = (const int8_t *)pins;
     const size_t n = sizeof(dap_pins_t) / sizeof(int8_t);
+    const size_t button_idx = offsetof(dap_pins_t, button) / sizeof(int8_t);
 
     for (size_t i = 0; i < n; i++) {
-        if (!GPIO_IS_VALID_OUTPUT_GPIO(p[i])) {
-            *why = "not a valid output GPIO";
+        if (p[i] == PIN_NONE) {
+            if (i < DAP_PINS_REQUIRED) {
+                *why = "SWD/JTAG/UART pins cannot be disabled";
+                return ESP_ERR_INVALID_ARG;
+            }
+            continue;
+        }
+        /* the button is only read, every other pin is driven */
+        bool valid = (i == button_idx) ? GPIO_IS_VALID_GPIO(p[i]) : GPIO_IS_VALID_OUTPUT_GPIO(p[i]);
+        if (!valid) {
+            *why = "not a valid GPIO for this function";
             return ESP_ERR_INVALID_ARG;
         }
         if (p[i] == CONSOLE_UART_TX_PIN || p[i] == CONSOLE_UART_RX_PIN) {
@@ -94,16 +135,32 @@ void settings_get_serial(char *buf)
 
 static void settings_load(nvs_handle_t nvs, dap_settings_t *s)
 {
-    for (size_t i = 0; i < sizeof(pin_keys) / sizeof(pin_keys[0]); i++) {
+    for (size_t i = 0; i < COUNT_OF(pin_keys); i++) {
         int8_t v;
         if (nvs_get_i8(nvs, pin_keys[i].key, &v) == ESP_OK) {
             *(int8_t *)((uint8_t *)&s->pins + pin_keys[i].offset) = v;
         }
     }
+    for (size_t i = 0; i < COUNT_OF(u8_keys); i++) {
+        uint8_t v;
+        if (nvs_get_u8(nvs, u8_keys[i].key, &v) == ESP_OK) {
+            *((uint8_t *)s + u8_keys[i].offset) = v;
+        }
+    }
+    s->power_on = !!*(uint8_t *)&s->power_on;
+    s->led_enable = !!*(uint8_t *)&s->led_enable;
+    s->reset_level = s->reset_level ? 1 : 0;
+    if (s->led_brightness > 100) {
+        s->led_brightness = 100;
+    }
 
     size_t len = sizeof(s->serial);
     if (nvs_get_str(nvs, "serial", s->serial, &len) != ESP_OK) {
         s->serial[0] = '\0';
+    }
+    len = sizeof(s->nickname);
+    if (nvs_get_str(nvs, "nickname", s->nickname, &len) != ESP_OK) {
+        s->nickname[0] = '\0';
     }
 }
 
@@ -154,11 +211,17 @@ esp_err_t settings_save(const dap_settings_t *s)
         return err;
     }
 
-    for (size_t i = 0; i < sizeof(pin_keys) / sizeof(pin_keys[0]) && err == ESP_OK; i++) {
+    for (size_t i = 0; i < COUNT_OF(pin_keys) && err == ESP_OK; i++) {
         err = nvs_set_i8(nvs, pin_keys[i].key, *(const int8_t *)((const uint8_t *)&s->pins + pin_keys[i].offset));
+    }
+    for (size_t i = 0; i < COUNT_OF(u8_keys) && err == ESP_OK; i++) {
+        err = nvs_set_u8(nvs, u8_keys[i].key, *((const uint8_t *)s + u8_keys[i].offset));
     }
     if (err == ESP_OK) {
         err = nvs_set_str(nvs, "serial", s->serial);
+    }
+    if (err == ESP_OK) {
+        err = nvs_set_str(nvs, "nickname", s->nickname);
     }
     if (err == ESP_OK) {
         err = nvs_commit(nvs);

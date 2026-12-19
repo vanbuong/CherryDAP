@@ -32,7 +32,9 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdbool.h>
 #include "port_common.h"
+#include "status_led.h"
 
 #ifndef   __STATIC_INLINE
 #define __STATIC_INLINE                        static inline
@@ -78,6 +80,8 @@ This information includes:
 /// Indicate that JTAG communication mode is available at the Debug Port.
 /// This information is returned by the command \ref DAP_Info as part of <b>Capabilities</b>.
 #define DAP_JTAG 1 ///< JTAG Mode: 1 = available, 0 = not available.
+
+#define DAP_CJTAG 1 ///< CJTAG (IEEE 1149.7, 2-wire TCKC/TMSC) Mode: 1 = available, 0 = not available.
 
 /// Configure maximum number of JTAG devices on the scan chain connected to the Debug Access Port.
 /// This setting impacts the RAM requirements of the Debug Unit. Valid range is 1 .. 255.
@@ -287,8 +291,7 @@ __STATIC_INLINE uint8_t DAP_GetTargetBoardNameString(char *str)
 */
 __STATIC_INLINE uint8_t DAP_GetProductFirmwareVersionString(char *str)
 {
-    (void)str;
-    return (0U);
+    return dap_get_firmware_version_string(str);
 }
 
 
@@ -334,6 +337,45 @@ of the same I/O port. The following SWDIO I/O Pin functions are provided:
 //   Only SWDIO/TMS output can be disabled but it is also left active.
 //   nRESET is configured for open drain mode.
 
+/* The SWJ/JTAG pin functions below are also called by DAP_SWJ_Sequence()/DAP_SWJ_Pins() while the
+ * port is in CJTAG mode. Like HSLink-Pro, keep TCK/TMS untouched then: CJTAG_DP.c drives them itself.
+ * g_dap_port_is_cjtag mirrors DAP_Data.debug_port == DAP_PORT_CJTAG (set in PORT_CJTAG_SETUP, cleared by the
+ * other PORT_*() functions); it is checked inline because these functions run once per clock edge. */
+extern volatile uint8_t g_dap_port_is_cjtag;
+void PORT_CJTAG_SETUP(void);
+
+__STATIC_FORCEINLINE bool dap_port_is_cjtag(void)
+{
+    return g_dap_port_is_cjtag != 0U;
+}
+
+/* nRESET is driven push-pull with the configured active level (settings: reset_level) and
+ * released by switching the pin back to input with pull-up. */
+__STATIC_FORCEINLINE void dap_nreset_release(void)
+{
+    if (g_settings.reset_level) {
+        /* active-high reset: actively drive the inactive (low) level */
+        gpio_write(PIN_nRESET, 0U);
+        gpio_set_mode(PIN_nRESET, GPIO_OUTPUT_MODE);
+    } else {
+        gpio_set_mode(PIN_nRESET, GPIO_INPUT_PP_MODE);
+    }
+}
+
+__STATIC_FORCEINLINE void dap_nreset_assert(void)
+{
+    gpio_write(PIN_nRESET, g_settings.reset_level);
+    gpio_set_mode(PIN_nRESET, GPIO_OUTPUT_MODE);
+}
+
+/* External SWDIO level-shifter direction (settings: pin swdio_dir): 1 = probe drives the line */
+__STATIC_FORCEINLINE void dap_swdio_dir(uint32_t probe_drives)
+{
+    if (PIN_SWDIO_DIR >= 0) {
+        gpio_write(PIN_SWDIO_DIR, probe_drives);
+    }
+}
+
 /** Setup JTAG I/O pins: TCK, TMS, TDI, TDO, nTRST, and nRESET.
 Configures the DAP Hardware I/O pins for JTAG mode:
  - TCK, TMS, TDI, nTRST, nRESET to output mode and set to high level.
@@ -341,12 +383,20 @@ Configures the DAP Hardware I/O pins for JTAG mode:
 */
 __STATIC_INLINE void PORT_JTAG_SETUP(void)
 {
+    g_dap_port_is_cjtag = 0U;
     gpio_write(PIN_SWDIO_TMS, 1U);
     gpio_write(PIN_SWCLK_TCK, 1U);
     gpio_write(PIN_TDI, 1U);
+    dap_swdio_dir(1U);
     gpio_set_mode(PIN_SWDIO_TMS, GPIO_OUTPUT_MODE);
     gpio_set_mode(PIN_SWCLK_TCK, GPIO_OUTPUT_MODE);
     gpio_set_mode(PIN_TDI, GPIO_OUTPUT_MODE);
+    gpio_set_mode(PIN_TDO, GPIO_INPUT_PP_MODE);
+    if (PIN_nTRST >= 0) {
+        gpio_write(PIN_nTRST, 1U);
+        gpio_set_mode(PIN_nTRST, GPIO_OUTPUT_MODE);
+    }
+    dap_nreset_release();
 }
 
 /** Setup SWD I/O pins: SWCLK, SWDIO, and nRESET.
@@ -356,10 +406,17 @@ Configures the DAP Hardware I/O pins for Serial Wire Debug (SWD) mode:
 */
 __STATIC_INLINE void PORT_SWD_SETUP(void)
 {
+    g_dap_port_is_cjtag = 0U;
     gpio_write(PIN_SWDIO_TMS, 1U);
     gpio_write(PIN_SWCLK_TCK, 1U);
+    dap_swdio_dir(1U);
     gpio_set_mode(PIN_SWDIO_TMS, GPIO_OUTPUT_MODE);
     gpio_set_mode(PIN_SWCLK_TCK, GPIO_OUTPUT_MODE);
+    gpio_set_mode(PIN_TDI, GPIO_INPUT_PP_MODE);
+    if (PIN_nTRST >= 0) {
+        gpio_set_mode(PIN_nTRST, GPIO_INPUT_PP_MODE);
+    }
+    dap_nreset_release();
 }
 
 /** Disable JTAG/SWD I/O Pins.
@@ -368,135 +425,115 @@ Disables the DAP Hardware I/O pins which configures:
 */
 __STATIC_INLINE void PORT_OFF(void)
 {
+    g_dap_port_is_cjtag = 0U;
     gpio_set_mode(PIN_SWDIO_TMS, GPIO_INPUT_PP_MODE);
     gpio_set_mode(PIN_SWCLK_TCK, GPIO_INPUT_PP_MODE);
     gpio_set_mode(PIN_TDI, GPIO_INPUT_PP_MODE);
+    gpio_set_mode(PIN_TDO, GPIO_INPUT_PP_MODE);
+    if (PIN_nTRST >= 0) {
+        gpio_set_mode(PIN_nTRST, GPIO_INPUT_PP_MODE);
+    }
+    dap_swdio_dir(0U);
+    dap_nreset_release();
 }
 
 // SWCLK/TCK I/O pin -------------------------------------
 
-/** SWCLK/TCK I/O pin: Get Input.
-\return Current status of the SWCLK/TCK DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_SWCLK_TCK_IN(void)
+__STATIC_FORCEINLINE uint32_t PIN_SWCLK_TCK_IN(void)
 {
     return gpio_read(PIN_SWCLK_TCK);
 }
 
-/** SWCLK/TCK I/O pin: Set Output to High.
-Set the SWCLK/TCK DAP hardware I/O pin to high level.
-*/
-__STATIC_INLINE void PIN_SWCLK_TCK_SET(void)
+__STATIC_FORCEINLINE void PIN_SWCLK_TCK_SET(void)
 {
+    if (dap_port_is_cjtag()) {
+        return;
+    }
     gpio_write(PIN_SWCLK_TCK, 1U);
 }
 
-/** SWCLK/TCK I/O pin: Set Output to Low.
-Set the SWCLK/TCK DAP hardware I/O pin to low level.
-*/
-__STATIC_INLINE void PIN_SWCLK_TCK_CLR(void)
+__STATIC_FORCEINLINE void PIN_SWCLK_TCK_CLR(void)
 {
+    if (dap_port_is_cjtag()) {
+        return;
+    }
     gpio_write(PIN_SWCLK_TCK, 0U);
 }
 
 // SWDIO/TMS Pin I/O --------------------------------------
 
-/** SWDIO/TMS I/O pin: Get Input.
-\return Current status of the SWDIO/TMS DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_SWDIO_TMS_IN(void)
+__STATIC_FORCEINLINE uint32_t PIN_SWDIO_TMS_IN(void)
 {
     return gpio_read(PIN_SWDIO_TMS);
 }
 
-/** SWDIO/TMS I/O pin: Set Output to High.
-Set the SWDIO/TMS DAP hardware I/O pin to high level.
-*/
-__STATIC_INLINE void PIN_SWDIO_TMS_SET(void)
+__STATIC_FORCEINLINE void PIN_SWDIO_TMS_SET(void)
 {
+    if (dap_port_is_cjtag()) {
+        return;
+    }
     gpio_write(PIN_SWDIO_TMS, 1U);
 }
 
-/** SWDIO/TMS I/O pin: Set Output to Low.
-Set the SWDIO/TMS DAP hardware I/O pin to low level.
-*/
-__STATIC_INLINE void PIN_SWDIO_TMS_CLR(void)
+__STATIC_FORCEINLINE void PIN_SWDIO_TMS_CLR(void)
 {
+    if (dap_port_is_cjtag()) {
+        return;
+    }
     gpio_write(PIN_SWDIO_TMS, 0U);
 }
 
-/** SWDIO I/O pin: Get Input (used in SWD mode only).
-\return Current status of the SWDIO DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_SWDIO_IN(void)
+/** SWDIO I/O pin: Get Input (used in SWD mode only). */
+__STATIC_FORCEINLINE uint32_t PIN_SWDIO_IN(void)
 {
     return gpio_read(PIN_SWDIO_TMS);
 }
 
-/** SWDIO I/O pin: Set Output (used in SWD mode only).
-\param bit Output value for the SWDIO DAP hardware I/O pin.
-*/
-__STATIC_INLINE void PIN_SWDIO_OUT(uint32_t bit)
+/** SWDIO I/O pin: Set Output (used in SWD mode only). */
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT(uint32_t bit)
 {
     gpio_write(PIN_SWDIO_TMS, bit & 1U);
 }
 
-/** SWDIO I/O pin: Switch to Output mode (used in SWD mode only).
-Configure the SWDIO DAP hardware I/O pin to output mode. This function is
-called prior \ref PIN_SWDIO_OUT function calls.
-*/
-__STATIC_INLINE void PIN_SWDIO_OUT_ENABLE(void)
+/** SWDIO I/O pin: Switch to Output mode (used in SWD mode only). */
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT_ENABLE(void)
 {
+    dap_swdio_dir(1U);
     gpio_write(PIN_SWDIO_TMS, 1U);
     gpio_set_mode(PIN_SWDIO_TMS, GPIO_OUTPUT_MODE);
 }
 
-/** SWDIO I/O pin: Switch to Input mode (used in SWD mode only).
-Configure the SWDIO DAP hardware I/O pin to input mode. This function is
-called prior \ref PIN_SWDIO_IN function calls.
-*/
-__STATIC_INLINE void PIN_SWDIO_OUT_DISABLE(void)
+/** SWDIO I/O pin: Switch to Input mode (used in SWD mode only). */
+__STATIC_FORCEINLINE void PIN_SWDIO_OUT_DISABLE(void)
 {
-    gpio_write(PIN_SWDIO_TMS, 1U);
     gpio_set_mode(PIN_SWDIO_TMS, GPIO_INPUT_MODE);
+    dap_swdio_dir(0U);
 }
 
 // TDI Pin I/O ---------------------------------------------
 
-/** TDI I/O pin: Get Input.
-\return Current status of the TDI DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_TDI_IN(void)
+__STATIC_FORCEINLINE uint32_t PIN_TDI_IN(void)
 {
     return gpio_read(PIN_TDI);
 }
 
-/** TDI I/O pin: Set Output.
-\param bit Output value for the TDI DAP hardware I/O pin.
-*/
-__STATIC_INLINE void PIN_TDI_OUT(uint32_t bit)
+__STATIC_FORCEINLINE void PIN_TDI_OUT(uint32_t bit)
 {
     gpio_write(PIN_TDI, bit & 1U);
 }
 
 // TDO Pin I/O ---------------------------------------------
 
-/** TDO I/O pin: Get Input.
-\return Current status of the TDO DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_TDO_IN(void)
+__STATIC_FORCEINLINE uint32_t PIN_TDO_IN(void)
 {
     return gpio_read(PIN_TDO);
 }
 
 // nTRST Pin I/O -------------------------------------------
 
-/** nTRST I/O pin: Get Input.
-\return Current status of the nTRST DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_nTRST_IN(void)
+__STATIC_FORCEINLINE uint32_t PIN_nTRST_IN(void)
 {
-    return (0U); // Not available
+    return (PIN_nTRST >= 0) ? gpio_read(PIN_nTRST) : 0U;
 }
 
 /** nTRST I/O pin: Set Output.
@@ -504,20 +541,21 @@ __STATIC_INLINE uint32_t PIN_nTRST_IN(void)
            - 0: issue a JTAG TRST Test Reset.
            - 1: release JTAG TRST Test Reset.
 */
-__STATIC_INLINE void PIN_nTRST_OUT(uint32_t bit)
+__STATIC_FORCEINLINE void PIN_nTRST_OUT(uint32_t bit)
 {
-    (void)bit;
-    // Not available
+    if (PIN_nTRST < 0) {
+        return;
+    }
+    gpio_write(PIN_nTRST, bit & 1U);
+    gpio_set_mode(PIN_nTRST, GPIO_OUTPUT_MODE);
 }
 
 // nRESET Pin I/O------------------------------------------
 
-/** nRESET I/O pin: Get Input.
-\return Current status of the nRESET DAP hardware I/O pin.
-*/
-__STATIC_INLINE uint32_t PIN_nRESET_IN(void)
+/** nRESET I/O pin: Get Input. Returns 1 while the target is NOT held in reset. */
+__STATIC_FORCEINLINE uint32_t PIN_nRESET_IN(void)
 {
-    return gpio_read(PIN_nRESET);
+    return (gpio_read(PIN_nRESET) != g_settings.reset_level) ? 1U : 0U;
 }
 
 /** nRESET I/O pin: Set Output.
@@ -525,13 +563,12 @@ __STATIC_INLINE uint32_t PIN_nRESET_IN(void)
            - 0: issue a device hardware reset.
            - 1: release device hardware reset.
 */
-__STATIC_INLINE void PIN_nRESET_OUT(uint32_t bit)
+__STATIC_FORCEINLINE void PIN_nRESET_OUT(uint32_t bit)
 {
     if ((bit & 1U) == 0U) {
-        gpio_write(PIN_nRESET, 0U);
-        gpio_set_mode(PIN_nRESET, GPIO_OUTPUT_MODE);
+        dap_nreset_assert();
     } else {
-        gpio_set_mode(PIN_nRESET, GPIO_INPUT_PP_MODE);
+        dap_nreset_release();
     }
 }
 
@@ -542,12 +579,7 @@ __STATIC_INLINE void PIN_nRESET_OUT(uint32_t bit)
 \defgroup DAP_Config_LEDs_gr CMSIS-DAP Hardware Status LEDs
 \ingroup DAP_ConfigIO_gr
 @{
-
-CMSIS-DAP Hardware may provide LEDs that indicate the status of the CMSIS-DAP Debug Unit.
-
-It is recommended to provide the following LEDs for status indication:
- - Connect LED: is active when the DAP hardware is connected to a debugger.
- - Running LED: is active when the debugger has put the target device into running state.
+Shown on the optional WS2812 status LED (status_led.c).
 */
 
 /** Debug Unit: Set status of Connected LED.
@@ -557,9 +589,7 @@ It is recommended to provide the following LEDs for status indication:
 */
 __STATIC_INLINE void LED_CONNECTED_OUT(uint32_t bit)
 {
-    // gpio_write(LED_CONNECTED, !bit);
-    // printf("led conneted %lu\r\n", bit);
-    // set_led_connect(bit);
+    status_led_set_connected(bit & 1U);
 }
 
 /** Debug Unit: Set status Target Running LED.
@@ -569,9 +599,7 @@ __STATIC_INLINE void LED_CONNECTED_OUT(uint32_t bit)
 */
 __STATIC_INLINE void LED_RUNNING_OUT(uint32_t bit)
 {
-    // gpio_write(LED_RUNNING, !bit);
-    // printf("led running out %lu \r\n", bit);
-    // set_led_running(bit);
+    status_led_set_running(bit & 1U);
 }
 
 ///@}
@@ -581,14 +609,9 @@ __STATIC_INLINE void LED_RUNNING_OUT(uint32_t bit)
 \defgroup DAP_Config_Timestamp_gr CMSIS-DAP Timestamp
 \ingroup DAP_ConfigIO_gr
 @{
-Access function for Test Domain Timer.
-
-The value of the Test Domain Timer in the Debug Unit is returned by the function \ref TIMESTAMP_GET. By
-default, the DWT timer is used.  The frequency of this timer is configured with \ref TIMESTAMP_CLOCK.
-
 */
 
-/** Get timestamp of Test Domain Timer.
+/** Get timestamp of Test Domain Timer (1 MHz, see TIMESTAMP_CLOCK).
 \return Current timestamp value.
 */
 __STATIC_INLINE uint32_t TIMESTAMP_GET(void)
@@ -603,39 +626,29 @@ __STATIC_INLINE uint32_t TIMESTAMP_GET(void)
 \defgroup DAP_Config_Initialization_gr CMSIS-DAP Initialization
 \ingroup DAP_ConfigIO_gr
 @{
-
-CMSIS-DAP Hardware I/O and LED Pins are initialized with the function \ref DAP_SETUP.
 */
 
 /** Setup of the Debug Unit I/O pins and LEDs (called when Debug Unit is initialized).
-This function performs the initialization of the CMSIS-DAP Hardware I/O Pins and the
-Status LEDs. In detail the operation of Hardware I/O and LED pins are enabled and set:
- - I/O clock system enabled.
- - all I/O pins: input buffer enabled, output pins are set to HighZ mode.
- - for nTRST, nRESET a weak pull-up (if available) is enabled.
- - LED output pins are enabled and LEDs are turned off.
+Every DAP pin is routed to the GPIO matrix once (input buffer on, pull-up on, output driver off),
+the pin functions above then only toggle output level / output enable.
 */
 __STATIC_INLINE void DAP_SETUP(void)
 {
-    /* Route every DAP pin to the GPIO matrix (some pins, e.g. GPIO2..5 on ESP32-P4,
-     * default to other IOMUX functions) and leave them as inputs with pull-up. */
-    gpio_reset_pin(PIN_SWCLK_TCK);
-    gpio_reset_pin(PIN_SWDIO_TMS);
-    gpio_reset_pin(PIN_TDI);
-    gpio_reset_pin(PIN_TDO);
-    gpio_reset_pin(PIN_nRESET);
-
-    gpio_set_mode(PIN_SWCLK_TCK, GPIO_INPUT_PP_MODE);
-    gpio_set_mode(PIN_SWDIO_TMS, GPIO_INPUT_PP_MODE);
-    gpio_set_mode(PIN_TDI, GPIO_INPUT_PP_MODE);
-    gpio_set_mode(PIN_TDO, GPIO_INPUT_PP_MODE);
-    gpio_set_mode(PIN_nRESET, GPIO_INPUT_PP_MODE);
+    dap_gpio_setup(PIN_SWCLK_TCK);
+    dap_gpio_setup(PIN_SWDIO_TMS);
+    dap_gpio_setup(PIN_TDI);
+    dap_gpio_setup(PIN_TDO);
+    dap_gpio_setup(PIN_nRESET);
+    dap_gpio_setup(PIN_nTRST);
+    if (PIN_SWDIO_DIR >= 0) {
+        dap_gpio_setup(PIN_SWDIO_DIR);
+        gpio_write(PIN_SWDIO_DIR, 0U);
+        gpio_set_mode(PIN_SWDIO_DIR, GPIO_OUTPUT_MODE);
+    }
+    dap_nreset_release();
 }
 
 /** Reset Target Device with custom specific I/O pin or command sequence.
-This function allows the optional implementation of a device specific reset sequence.
-It is called when the command \ref DAP_ResetTarget and is for example required
-when a device needs a time-critical unlock sequence that enables the debug port.
 \return 0 = no device specific reset sequence is implemented.\n
         1 = a device specific reset sequence is implemented.
 */

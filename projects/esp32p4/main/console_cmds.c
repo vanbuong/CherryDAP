@@ -1,9 +1,14 @@
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "console_cmds.h"
 #include "settings.h"
+#include "target_ctrl.h"
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
 #include "esp_console.h"
+#include "esp_idf_version.h"
 #include "esp_log.h"
 #include "esp_system.h"
 
@@ -11,64 +16,173 @@ static const char *TAG = "console";
 
 typedef struct {
     const char *name;
-    int8_t *(*field)(dap_pins_t *p);
+    size_t offset; /* in dap_pins_t */
+    const char *what;
 } pin_field_t;
 
-#define PIN_FIELD(fn, member) \
-    static int8_t *fn(dap_pins_t *p) { return &p->member; }
-PIN_FIELD(f_swclk, swclk_tck)
-PIN_FIELD(f_swdio, swdio_tms)
-PIN_FIELD(f_tdi, tdi)
-PIN_FIELD(f_tdo, tdo)
-PIN_FIELD(f_nreset, nreset)
-PIN_FIELD(f_uart_tx, uart_tx)
-PIN_FIELD(f_uart_rx, uart_rx)
-
 static const pin_field_t pin_fields[] = {
-    { "swclk", f_swclk },
-    { "swdio", f_swdio },
-    { "tdi", f_tdi },
-    { "tdo", f_tdo },
-    { "nreset", f_nreset },
-    { "uart_tx", f_uart_tx },
-    { "uart_rx", f_uart_rx },
+    { "swclk", offsetof(dap_pins_t, swclk_tck), "SWCLK / TCK" },
+    { "swdio", offsetof(dap_pins_t, swdio_tms), "SWDIO / TMS" },
+    { "tdi", offsetof(dap_pins_t, tdi), "TDI" },
+    { "tdo", offsetof(dap_pins_t, tdo), "TDO" },
+    { "nreset", offsetof(dap_pins_t, nreset), "target reset" },
+    { "uart_tx", offsetof(dap_pins_t, uart_tx), "USB2UART TX" },
+    { "uart_rx", offsetof(dap_pins_t, uart_rx), "USB2UART RX" },
+    { "ntrst", offsetof(dap_pins_t, ntrst), "JTAG nTRST (optional)" },
+    { "power", offsetof(dap_pins_t, power), "target power enable (optional)" },
+    { "swdio_dir", offsetof(dap_pins_t, swdio_dir), "SWDIO buffer direction (optional)" },
+    { "button", offsetof(dap_pins_t, button), "push button (optional)" },
+    { "led_pin", offsetof(dap_pins_t, led), "WS2812 status LED (optional)" },
 };
 
-#define PIN_FIELD_COUNT (sizeof(pin_fields) / sizeof(pin_fields[0]))
+static const char *const reset_names[] = {
+    [RESET_NRST] = "nrst",
+    [RESET_POR] = "por",
+    [RESET_ARM_SWD_SOFT] = "arm_swd_soft",
+};
 
-/* Settings as stored in NVS (may differ from g_settings until the next reboot) */
+#define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
+
+/* Settings as stored in NVS (pins, serial number and nickname apply after the next reboot) */
 static dap_settings_t s_pending;
 
-static void print_settings(const dap_settings_t *s)
+static int8_t *pin_ptr(dap_pins_t *p, const pin_field_t *f)
+{
+    return (int8_t *)((uint8_t *)p + f->offset);
+}
+
+static void format_pin(char *buf, size_t len, int8_t pin)
+{
+    if (pin == PIN_NONE) {
+        snprintf(buf, len, "none");
+    } else {
+        snprintf(buf, len, "GPIO%d", pin);
+    }
+}
+
+static void format_reset_mask(char *buf, size_t len, uint8_t mask)
+{
+    buf[0] = '\0';
+    for (size_t i = 0; i < COUNT_OF(reset_names); i++) {
+        if (mask & (1U << i)) {
+            if (buf[0] != '\0') {
+                strlcat(buf, ",", len);
+            }
+            strlcat(buf, reset_names[i], len);
+        }
+    }
+    if (buf[0] == '\0') {
+        strlcpy(buf, "none", len);
+    }
+}
+
+static void print_settings(void)
 {
     char serial[SETTINGS_SERIAL_MAX_LEN + 1];
+    char a[48], b[48];
     settings_get_serial(serial);
 
-    printf("serial   : %s%s\n", serial, g_settings.serial[0] ? "" : " (from factory MAC)");
-    if (strcmp(s->serial, g_settings.serial) != 0) {
-        printf("           saved: %s (after reboot)\n", s->serial[0] ? s->serial : "<from factory MAC>");
+    printf("serial       : %s%s\n", serial, g_settings.serial[0] ? "" : " (from factory MAC)");
+    if (strcmp(s_pending.serial, g_settings.serial) != 0) {
+        printf("               saved: %s (after reboot)\n", s_pending.serial[0] ? s_pending.serial : "<from factory MAC>");
     }
-    for (size_t i = 0; i < PIN_FIELD_COUNT; i++) {
-        int8_t active = *pin_fields[i].field(&g_settings.pins);
-        int8_t saved = *pin_fields[i].field((dap_pins_t *)&s->pins);
-        printf("%-9s: GPIO%d", pin_fields[i].name, active);
+    printf("nickname     : %s\n", g_settings.nickname[0] ? g_settings.nickname : "none");
+    if (strcmp(s_pending.nickname, g_settings.nickname) != 0) {
+        printf("               saved: %s (after reboot)\n", s_pending.nickname[0] ? s_pending.nickname : "none");
+    }
+    for (size_t i = 0; i < COUNT_OF(pin_fields); i++) {
+        int8_t active = *pin_ptr(&g_settings.pins, &pin_fields[i]);
+        int8_t saved = *pin_ptr(&s_pending.pins, &pin_fields[i]);
+        format_pin(a, sizeof(a), active);
+        printf("%-13s: %-7s %s", pin_fields[i].name, a, pin_fields[i].what);
         if (saved != active) {
-            printf("  (GPIO%d after reboot)", saved);
+            format_pin(b, sizeof(b), saved);
+            printf("  [%s after reboot]", b);
         }
         printf("\n");
     }
+    format_reset_mask(a, sizeof(a), s_pending.reset_mask);
+    printf("reset        : %s\n", a);
+    printf("reset_level  : %s\n", s_pending.reset_level ? "high" : "low");
+    printf("power_on     : %s (at boot)%s\n", s_pending.power_on ? "on" : "off",
+           target_has_power_pin() ? "" : ", no power pin set");
+    printf("led          : %s, brightness %u%%\n", s_pending.led_enable ? "on" : "off", s_pending.led_brightness);
 }
 
 static void print_usage(void)
 {
     printf("usage:\n"
-           "  config                       show the settings\n"
-           "  config set serial <text>     custom USB serial number (max %d chars)\n"
-           "  config set serial auto       derive the serial number from the factory MAC\n"
-           "  config set <pin> <gpio>      pin: swclk swdio tdi tdo nreset uart_tx uart_rx\n"
-           "  config reset                 restore default settings\n"
-           "Changes are saved to flash and take effect after 'reboot'.\n",
-           SETTINGS_SERIAL_MAX_LEN);
+           "  config                          show the settings\n"
+           "  config set serial <text|auto>   custom USB serial number (max %d chars), auto = from factory MAC\n"
+           "  config set nickname <text|none> appended to the USB product name (max %d chars)\n"
+           "  config set <pin> <gpio|none>    pin: swclk swdio tdi tdo nreset uart_tx uart_rx\n"
+           "                                  optional pins (none = unused): ntrst power swdio_dir button led_pin\n"
+           "  config set reset <list|none>    target reset methods, comma separated: nrst,por,arm_swd_soft\n"
+           "  config set reset_level <low|high>  nRESET level that resets the target\n"
+           "  config set power_on <on|off>    target power at boot (power pin)\n"
+           "  config set led <on|off>         status LED\n"
+           "  config set led_brightness <0..100>\n"
+           "  config reset                    restore default settings\n"
+           "Pins, serial number and nickname take effect after 'reboot', the rest immediately.\n",
+           SETTINGS_SERIAL_MAX_LEN, SETTINGS_NICKNAME_MAX_LEN);
+}
+
+static bool parse_on_off(const char *v, bool *out)
+{
+    if (strcmp(v, "on") == 0 || strcmp(v, "1") == 0) {
+        *out = true;
+        return true;
+    }
+    if (strcmp(v, "off") == 0 || strcmp(v, "0") == 0) {
+        *out = false;
+        return true;
+    }
+    printf("error: expected on or off\n");
+    return false;
+}
+
+static bool parse_reset_list(const char *v, uint8_t *out)
+{
+    char buf[64];
+    uint8_t mask = 0;
+
+    if (strcmp(v, "none") == 0) {
+        *out = 0;
+        return true;
+    }
+    strlcpy(buf, v, sizeof(buf));
+    for (char *save = NULL, *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
+        size_t i;
+        for (i = 0; i < COUNT_OF(reset_names); i++) {
+            if (strcmp(tok, reset_names[i]) == 0) {
+                mask |= 1U << i;
+                break;
+            }
+        }
+        if (i == COUNT_OF(reset_names)) {
+            printf("error: unknown reset method '%s' (nrst, por, arm_swd_soft)\n", tok);
+            return false;
+        }
+    }
+    *out = mask;
+    return true;
+}
+
+static bool parse_text(const char *value, char *dst, size_t max_len, const char *what)
+{
+    size_t len = strlen(value);
+    if (len == 0 || len > max_len) {
+        printf("error: %s must be 1..%u characters\n", what, (unsigned)max_len);
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (value[i] < 0x21 || value[i] > 0x7E) {
+            printf("error: %s must be printable ASCII without spaces\n", what);
+            return false;
+        }
+    }
+    strcpy(dst, value);
+    return true;
 }
 
 static int save_pending(dap_settings_t *next)
@@ -79,71 +193,182 @@ static int save_pending(dap_settings_t *next)
         return 1;
     }
     s_pending = *next;
-    printf("saved, run 'reboot' to apply\n");
+
+    /* settings that are safe to change while running apply right away */
+    g_settings.reset_mask = next->reset_mask;
+    g_settings.reset_level = next->reset_level;
+    g_settings.power_on = next->power_on;
+    g_settings.led_enable = next->led_enable;
+    g_settings.led_brightness = next->led_brightness;
+
+    printf("saved\n");
     return 0;
+}
+
+static int config_set(const char *key, const char *value)
+{
+    dap_settings_t next = s_pending;
+
+    if (strcmp(key, "serial") == 0) {
+        if (strcmp(value, "auto") == 0) {
+            next.serial[0] = '\0';
+        } else if (!parse_text(value, next.serial, SETTINGS_SERIAL_MAX_LEN, "serial number")) {
+            return 1;
+        }
+        return save_pending(&next);
+    }
+    if (strcmp(key, "nickname") == 0) {
+        if (strcmp(value, "none") == 0) {
+            next.nickname[0] = '\0';
+        } else if (!parse_text(value, next.nickname, SETTINGS_NICKNAME_MAX_LEN, "nickname")) {
+            return 1;
+        }
+        return save_pending(&next);
+    }
+    if (strcmp(key, "reset") == 0) {
+        return parse_reset_list(value, &next.reset_mask) ? save_pending(&next) : 1;
+    }
+    if (strcmp(key, "reset_level") == 0) {
+        if (strcmp(value, "low") == 0) {
+            next.reset_level = 0;
+        } else if (strcmp(value, "high") == 0) {
+            next.reset_level = 1;
+        } else {
+            printf("error: expected low or high\n");
+            return 1;
+        }
+        return save_pending(&next);
+    }
+    if (strcmp(key, "power_on") == 0) {
+        return parse_on_off(value, &next.power_on) ? save_pending(&next) : 1;
+    }
+    if (strcmp(key, "led") == 0) {
+        return parse_on_off(value, &next.led_enable) ? save_pending(&next) : 1;
+    }
+    if (strcmp(key, "led_brightness") == 0) {
+        char *end = NULL;
+        long v = strtol(value, &end, 10);
+        if (end == value || *end != '\0' || v < 0 || v > 100) {
+            printf("error: brightness is 0..100\n");
+            return 1;
+        }
+        next.led_brightness = (uint8_t)v;
+        return save_pending(&next);
+    }
+
+    for (size_t i = 0; i < COUNT_OF(pin_fields); i++) {
+        if (strcmp(key, pin_fields[i].name) != 0) {
+            continue;
+        }
+        long gpio;
+        if (strcmp(value, "none") == 0) {
+            gpio = PIN_NONE;
+        } else {
+            char *end = NULL;
+            gpio = strtol(value, &end, 10);
+            if (end == value || *end != '\0' || gpio < 0 || gpio > 127) {
+                printf("error: '%s' is not a GPIO number\n", value);
+                return 1;
+            }
+        }
+        *pin_ptr(&next.pins, &pin_fields[i]) = (int8_t)gpio;
+
+        const char *why = NULL;
+        if (settings_validate_pins(&next.pins, &why) != ESP_OK) {
+            printf("error: %s\n", why);
+            return 1;
+        }
+        int ret = save_pending(&next);
+        if (ret == 0) {
+            printf("run 'reboot' to apply the new pin\n");
+        }
+        return ret;
+    }
+
+    printf("error: unknown setting '%s'\n", key);
+    print_usage();
+    return 1;
 }
 
 static int cmd_config(int argc, char **argv)
 {
     if (argc == 1) {
-        print_settings(&s_pending);
+        print_settings();
         return 0;
     }
-
     if (argc == 2 && strcmp(argv[1], "reset") == 0) {
         dap_settings_t next;
         settings_set_defaults(&next);
-        return save_pending(&next);
+        int ret = save_pending(&next);
+        if (ret == 0) {
+            printf("run 'reboot' to apply the default pins, serial number and nickname\n");
+        }
+        return ret;
     }
-
     if (argc == 4 && strcmp(argv[1], "set") == 0) {
-        dap_settings_t next = s_pending;
-        const char *key = argv[2];
-        const char *value = argv[3];
-
-        if (strcmp(key, "serial") == 0) {
-            if (strcmp(value, "auto") == 0) {
-                next.serial[0] = '\0';
-            } else {
-                size_t len = strlen(value);
-                if (len == 0 || len > SETTINGS_SERIAL_MAX_LEN) {
-                    printf("error: serial number must be 1..%d characters\n", SETTINGS_SERIAL_MAX_LEN);
-                    return 1;
-                }
-                for (size_t i = 0; i < len; i++) {
-                    if (value[i] < 0x21 || value[i] > 0x7E) {
-                        printf("error: serial number must be printable ASCII without spaces\n");
-                        return 1;
-                    }
-                }
-                strcpy(next.serial, value);
-            }
-            return save_pending(&next);
-        }
-
-        for (size_t i = 0; i < PIN_FIELD_COUNT; i++) {
-            if (strcmp(key, pin_fields[i].name) == 0) {
-                char *end = NULL;
-                long gpio = strtol(value, &end, 10);
-                if (end == value || *end != '\0' || gpio < 0 || gpio > 127) {
-                    printf("error: '%s' is not a GPIO number\n", value);
-                    return 1;
-                }
-                *pin_fields[i].field(&next.pins) = (int8_t)gpio;
-
-                const char *why = NULL;
-                if (settings_validate_pins(&next.pins, &why) != ESP_OK) {
-                    printf("error: %s\n", why);
-                    return 1;
-                }
-                return save_pending(&next);
-            }
-        }
-        printf("error: unknown setting '%s'\n", key);
+        return config_set(argv[2], argv[3]);
     }
-
     print_usage();
     return 1;
+}
+
+static int cmd_target(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "reset") == 0) {
+        uint8_t mask = 0;
+        if (argc == 3 && !parse_reset_list(argv[2], &mask)) {
+            return 1;
+        }
+        if (mask == 0 && g_settings.reset_mask == 0) {
+            printf("no reset method enabled (config set reset ...)\n");
+            return 1;
+        }
+        target_request_reset(mask);
+        return 0;
+    }
+    if (argc == 3 && strcmp(argv[1], "power") == 0) {
+        bool on;
+        if (!parse_on_off(argv[2], &on)) {
+            return 1;
+        }
+        if (!target_has_power_pin()) {
+            printf("error: no power pin set (config set power <gpio>)\n");
+            return 1;
+        }
+        target_set_power(on);
+        return 0;
+    }
+    printf("usage:\n"
+           "  target reset [methods]   reset the target now (default: configured methods)\n"
+           "  target power <on|off>    switch target power (power pin)\n");
+    return 1;
+}
+
+static int cmd_info(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    const esp_app_desc_t *app = esp_app_get_description();
+    esp_chip_info_t chip;
+    char serial[SETTINGS_SERIAL_MAX_LEN + 1];
+
+    esp_chip_info(&chip);
+    settings_get_serial(serial);
+    printf("model    : CherryDAP ESP32-P4\n");
+    printf("firmware : %s (%s %s)\n", app->version, app->date, app->time);
+    printf("esp-idf  : %s\n", esp_get_idf_version());
+    printf("chip     : ESP32-P4 rev v%d.%d, %d cores\n", chip.revision / 100, chip.revision % 100, chip.cores);
+    printf("serial   : %s\n", serial);
+    printf("nickname : %s\n", g_settings.nickname[0] ? g_settings.nickname : "none");
+    return 0;
+}
+
+static int cmd_download(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    system_enter_download_mode();
+    return 0;
 }
 
 static int cmd_reboot(int argc, char **argv)
@@ -169,18 +394,16 @@ void console_cmds_start(void)
         return;
     }
 
-    const esp_console_cmd_t config_cmd = {
-        .command = "config",
-        .help = "Show or change the saved settings (serial number, pin map). Run 'config help' for usage.",
-        .func = cmd_config,
+    const esp_console_cmd_t cmds[] = {
+        { .command = "config", .help = "Show or change the saved settings, 'config help' for usage", .func = cmd_config },
+        { .command = "target", .help = "Reset the target or switch its power, 'target help' for usage", .func = cmd_target },
+        { .command = "info", .help = "Firmware version, chip, serial number", .func = cmd_info },
+        { .command = "download", .help = "Reboot into ROM download mode (flash over the USB Serial/JTAG port)", .func = cmd_download },
+        { .command = "reboot", .help = "Restart the probe (applies saved settings)", .func = cmd_reboot },
     };
-    const esp_console_cmd_t reboot_cmd = {
-        .command = "reboot",
-        .help = "Restart the probe (applies saved settings)",
-        .func = cmd_reboot,
-    };
-    ESP_ERROR_CHECK(esp_console_cmd_register(&config_cmd));
-    ESP_ERROR_CHECK(esp_console_cmd_register(&reboot_cmd));
+    for (size_t i = 0; i < COUNT_OF(cmds); i++) {
+        ESP_ERROR_CHECK(esp_console_cmd_register(&cmds[i]));
+    }
     ESP_ERROR_CHECK(esp_console_register_help_command());
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
 }
