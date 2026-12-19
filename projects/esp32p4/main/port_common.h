@@ -37,7 +37,7 @@
  *   GND             -        14 / 20
  *
  * The defaults avoid GPIO7/8 (on-board I2C), GPIO26/27 (LCD backlight/reset),
- * GPIO37/38 (UART0 console), GPIO53 (audio PA enable), GPIO54 (ESP32-C6 reset)
+ * GPIO37/38 (UART0 boot log), GPIO53 (audio PA enable), GPIO54 (ESP32-C6 reset)
  * and GPIO34..38 (strapping pins).
  */
 #define PIN_SWCLK_TCK               (g_settings.pins.swclk_tck)

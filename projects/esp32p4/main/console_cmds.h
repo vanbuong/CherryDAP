@@ -1,4 +1,4 @@
 #pragma once
 
-/* Start the UART0 console REPL with the "config" and "reboot" commands */
+/* Start the console REPL (on the USB Serial/JTAG port) with the cherrydap commands */
 void console_cmds_start(void);

@@ -386,9 +386,9 @@ void console_cmds_start(void)
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.prompt = "cherrydap>";
-    esp_console_dev_uart_config_t uart_config = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
 
-    esp_err_t err = esp_console_new_repl_uart(&uart_config, &repl_config, &repl);
+    /* runs on the configured console port: USB Serial/JTAG (see sdkconfig.defaults) */
+    esp_err_t err = esp_console_new_repl_stdio(&repl_config, &repl);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "console init failed (%s)", esp_err_to_name(err));
         return;

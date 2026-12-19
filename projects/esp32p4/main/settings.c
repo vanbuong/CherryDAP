@@ -21,7 +21,7 @@ static const char *NVS_NAMESPACE = "cherrydap";
 #define DEFAULT_PIN_UART_RX   3
 #define DEFAULT_PIN_BUTTON    35 /* BOOT button on the EV board (strapping pin, plain input after boot) */
 
-/* UART0 console (log + config commands) on the on-board USB-UART bridge */
+/* UART0 TX/RX: the ROM boot log goes out here, and both are strapping pins */
 #define CONSOLE_UART_TX_PIN 37
 #define CONSOLE_UART_RX_PIN 38
 
@@ -105,7 +105,7 @@ esp_err_t settings_validate_pins(const dap_pins_t *pins, const char **why)
             return ESP_ERR_INVALID_ARG;
         }
         if (p[i] == CONSOLE_UART_TX_PIN || p[i] == CONSOLE_UART_RX_PIN) {
-            *why = "GPIO37/38 are used by the UART0 console";
+            *why = "GPIO37/38 are reserved (UART0 boot log, strapping pins)";
             return ESP_ERR_INVALID_ARG;
         }
         for (size_t j = i + 1; j < n; j++) {

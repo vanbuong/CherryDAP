@@ -32,7 +32,7 @@ CherryDAP port for the ESP32-P4, tested target board: **ESP32-P4X-Function-EV-Bo
 For cJTAG, TCKC is the SWCLK/TCK pin and TMSC the SWDIO/TMS pin.
 
 These are the defaults; they can be changed at runtime, see [Settings](#settings). They avoid the on-board I2C (GPIO7/8), LCD backlight/reset
-(GPIO26/27), UART0 console (GPIO37/38), audio PA enable (GPIO53), ESP32-C6 reset (GPIO54)
+(GPIO26/27), UART0 boot log (GPIO37/38), audio PA enable (GPIO53), ESP32-C6 reset (GPIO54)
 and strapping pins (GPIO34..38).
 
 Optional pins, all unused by default except the button:
@@ -62,8 +62,9 @@ breathing blue = target running. Brightness and on/off are settings.
 
 ## Settings
 
-Settings are stored in the NVS partition and edited from the log console on UART0
-(the board's **USB-UART** port, 115200 baud, e.g. `idf.py monitor`). Press Enter to get the `cherrydap>` prompt.
+Settings are stored in the NVS partition and edited from the console on the board's
+**USB Serial/JTAG** port, the same port used for flashing (e.g. `idf.py -p <port> monitor`, or any
+serial terminal). Press Enter to get the `cherrydap>` prompt.
 
 ```
 cherrydap> config                              # show current settings
@@ -82,7 +83,7 @@ cherrydap> reboot
 
 Pins, serial number and nickname take effect after `reboot`; the other settings apply immediately.
 Pin changes are checked: each pin must be a valid GPIO, used only once, and not GPIO37/38
-(the console). The check does not know the board's other on-board peripherals, so make sure a pin
+(UART0 boot log and strapping pins). The check does not know the board's other on-board peripherals, so make sure a pin
 you pick is free on your board.
 
 Other commands:
@@ -117,8 +118,9 @@ These HSLink-Pro features need hardware the EV board does not have, or don't fit
 
 - **USB 2.0 Type-C port** (high-speed OTG): the CMSIS-DAP + CDC device. Connect this one to the PC.
   It cannot be used at the same time as the USB 2.0 Type-A port.
-- **USB Serial/JTAG port**: flashing (also in ROM download mode).
-- **USB-UART port**: log output and the `cherrydap>` console (UART0).
+- **USB Serial/JTAG port**: flashing (also in ROM download mode), log output and the `cherrydap>` console.
+
+The board has no USB-to-UART bridge: UART0 (GPIO37/38) only reaches header J1 and carries the ROM boot log.
 
 ## Build
 

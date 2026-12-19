@@ -26,8 +26,10 @@ CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
 # CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
 
-# Log console on UART0 (GPIO37/38, on-board USB-UART bridge)
-CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# Log output and the cherrydap> console on the USB Serial/JTAG port (the port used for flashing).
+# The board has no USB-UART bridge; UART0 (GPIO37/38) only reaches header J1.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 
 # CherryUSB: device stack on the high-speed DWC2 OTG controller
 CONFIG_CHERRYUSB=y
