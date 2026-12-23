@@ -135,3 +135,15 @@ idf.py build flash monitor
 `sdkconfig.defaults` selects chip revision v3.x support (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3` off,
 `CONFIG_ESP32P4_REV_MIN_300`). For the older **ESP32-P4-Function-EV-Board** (chip revision v1.x),
 remove those two lines (or change them with `idf.py menuconfig`) and run `idf.py fullclean`.
+
+## Firmware from CI
+
+The [Build ESP32-P4](../../.github/workflows/ESP32P4-build.yml) GitHub Actions workflow builds this project
+with ESP-IDF v6.1.1. Download the `CherryDAP-esp32p4` artifact from a run; its merged image holds the
+bootloader, partition table and application, and is flashed at address 0 through the USB Serial/JTAG port:
+
+```bash
+esptool --chip esp32p4 write-flash 0x0 CherryDAP-esp32p4-merged.bin
+```
+
+Flashing the merged image also erases the saved settings.

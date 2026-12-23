@@ -2,11 +2,10 @@ name: Build ESP32-P4
 
 on:
   push:
-    branches: [ master ]
     paths:
       - 'projects/esp32p4/**'
       - 'DAP/**'
-      - 'CherryRB/**'
+      - 'CherryRB'
       - 'dap_main.*'
       - '.github/workflows/ESP32P4-build.yml'
   pull_request:
@@ -14,9 +13,13 @@ on:
     paths:
       - 'projects/esp32p4/**'
       - 'DAP/**'
-      - 'CherryRB/**'
+      - 'CherryRB'
       - 'dap_main.*'
       - '.github/workflows/ESP32P4-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build_esp32p4:
@@ -24,9 +27,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          submodules: false
 
+      # CherryUSB comes from the ESP component registry, only CherryRB is needed from git
       - name: Checkout CherryRB
         run: git submodule update --init CherryRB
 
@@ -36,12 +38,15 @@ jobs:
           esp_idf_version: v6.1.1
           target: esp32p4
           path: 'projects/esp32p4'
+          command: idf.py build && idf.py merge-bin -o CherryDAP-esp32p4-merged.bin
 
-      - name: Upload file
+      - name: Upload firmware
         uses: actions/upload-artifact@v4
         with:
-          name: esp32p4-build-artifact
+          name: CherryDAP-esp32p4
+          if-no-files-found: error
           path: |
+            projects/esp32p4/build/CherryDAP-esp32p4-merged.bin
             projects/esp32p4/build/bootloader/bootloader.bin
             projects/esp32p4/build/partition_table/partition-table.bin
             projects/esp32p4/build/CherryDAP.bin
