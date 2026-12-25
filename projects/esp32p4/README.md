@@ -197,6 +197,13 @@ Create a **GDB Hardware Debugging** configuration (not *Renesas GDB Hardware Deb
 - Initialization Commands: `set mem inaccessible-by-default off` and `monitor reset halt`, one per line.
 - Run Commands: `monitor reset halt`.
 
+Two tools in this repository help here:
+
+- [ra8p1-dual-core](../../tools/ra8p1-dual-core/README.md) debugs the Cortex-M85 and the Cortex-M33 together and
+  creates the debug configurations, including one that starts and stops pyOCD.
+- [svdview](../../tools/svdview/README.md) is an Eclipse plug-in that shows and writes the registers and peripherals,
+  and can stop and resume both cores together.
+
 ### Messages that can be ignored
 
 - `Exception in thread load-svd`: pyOCD cannot parse the register description file of the Renesas pack.

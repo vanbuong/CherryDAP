@@ -22,3 +22,8 @@ CherryDAP is a DAPLink template based on [CherryUSB](https://github.com/sakumisu
 - [esp32p4 (ESP32-P4X-Function-EV-Board)](projects/esp32p4/README.md)
 - [HSLink-Lite](projects/HSLink-Lite/README.md)
 - [HSLink-Pro](projects/HSLink-Pro/README.md)
+
+# Tools
+
+- [ra8p1-dual-core](tools/ra8p1-dual-core/README.md): debug both cores of a Renesas RA8P1 with pyOCD and e2 studio
+- [svdview](tools/svdview/README.md): Eclipse plug-in with a peripheral register view and linked cores
