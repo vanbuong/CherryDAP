@@ -20,6 +20,8 @@ static const char *TAG = "target";
 #define SCB_AIRCR_PRIGROUP_Msk (7UL << 8U)
 #endif
 
+volatile uint8_t g_dap_nreset_hold; /* see DAP_config.h */
+
 static atomic_uint_fast8_t s_reset_request; /* bit set of reset_method_t, 0 = none */
 static bool s_power_on;
 static int64_t s_nrst_release_at;    /* 0 = no pulse in progress */

@@ -368,6 +368,19 @@ __STATIC_FORCEINLINE void dap_nreset_assert(void)
     gpio_set_mode(PIN_nRESET, GPIO_OUTPUT_MODE);
 }
 
+/* "Connect under reset": the debugger asserts nRESET first and sends DAP_Connect afterwards, so the port
+ * setup functions must not release it. g_dap_nreset_hold marks such a request; it is used up by one
+ * DAP_Connect, so that a debugger that was killed with nRESET asserted does not block the next session. */
+extern volatile uint8_t g_dap_nreset_hold;
+
+__STATIC_FORCEINLINE void dap_nreset_port_setup(void)
+{
+    if (g_dap_nreset_hold == 0U) {
+        dap_nreset_release();
+    }
+    g_dap_nreset_hold = 0U;
+}
+
 /* External SWDIO level-shifter direction (settings: pin swdio_dir): 1 = probe drives the line */
 __STATIC_FORCEINLINE void dap_swdio_dir(uint32_t probe_drives)
 {
@@ -396,7 +409,7 @@ __STATIC_INLINE void PORT_JTAG_SETUP(void)
         gpio_write(PIN_nTRST, 1U);
         gpio_set_mode(PIN_nTRST, GPIO_OUTPUT_MODE);
     }
-    dap_nreset_release();
+    dap_nreset_port_setup();
 }
 
 /** Setup SWD I/O pins: SWCLK, SWDIO, and nRESET.
@@ -416,7 +429,7 @@ __STATIC_INLINE void PORT_SWD_SETUP(void)
     if (PIN_nTRST >= 0) {
         gpio_set_mode(PIN_nTRST, GPIO_INPUT_PP_MODE);
     }
-    dap_nreset_release();
+    dap_nreset_port_setup();
 }
 
 /** Disable JTAG/SWD I/O Pins.
@@ -434,6 +447,7 @@ __STATIC_INLINE void PORT_OFF(void)
         gpio_set_mode(PIN_nTRST, GPIO_INPUT_PP_MODE);
     }
     dap_swdio_dir(0U);
+    g_dap_nreset_hold = 0U;
     dap_nreset_release();
 }
 
@@ -566,8 +580,10 @@ __STATIC_FORCEINLINE uint32_t PIN_nRESET_IN(void)
 __STATIC_FORCEINLINE void PIN_nRESET_OUT(uint32_t bit)
 {
     if ((bit & 1U) == 0U) {
+        g_dap_nreset_hold = 1U;
         dap_nreset_assert();
     } else {
+        g_dap_nreset_hold = 0U;
         dap_nreset_release();
     }
 }

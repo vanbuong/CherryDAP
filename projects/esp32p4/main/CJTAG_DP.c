@@ -123,7 +123,7 @@ static void cjtag_pin_init(void)
         gpio_write(PIN_nTRST, 1U);
         gpio_set_mode(PIN_nTRST, GPIO_OUTPUT_MODE);
     }
-    dap_nreset_release();
+    dap_nreset_port_setup();
     dap_swdio_dir(1U); /* TMSC driven by the probe by default */
 }
 
