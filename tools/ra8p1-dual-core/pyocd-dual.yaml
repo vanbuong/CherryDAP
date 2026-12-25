@@ -1,0 +1,9 @@
+# pyOCD settings for debugging both cores of the RA8P1. Belongs next to pyocd.exe, together with ra8p1_dual.py.
+# Projects that only use the M85 keep using pyocd.yaml.
+pack:
+  - ../Renesas.RA_DFP.6.4.0
+target_override: r7ka8p1kf
+user_script: ra8p1_dual.py
+connect_mode: halt
+# The other core can change shared memory at any time, so always read it from the chip.
+cache.enable_memory: false

@@ -173,13 +173,13 @@ const uint8_t USBD_WebUSBURLDescriptor[URL_DESCRIPTOR_LENGTH] = {
     USB_DESCRIPTOR_TYPE_ENDPOINT,                      /* bDescriptorType: */                                                        \
     HID_IN_EP,                                         /* bEndpointAddress: Endpoint Address (IN) */                                 \
     0x03,                                              /* bmAttributes: Interrupt endpoint */                                        \
-    WBVAL(HID_PACKET_SIZE),                            /* wMaxPacketSize: 4 Byte max */                                              \
+    WBVAL(HID_EP_MPS),                                 /* wMaxPacketSize: 4 Byte max */                                              \
     HIDRAW_INTERVAL, /* bInterval: Polling Interval */ /******************** Descriptor of Custom out endpoint ********************/ \
     0x07,                                              /* bLength: Endpoint Descriptor size */                                       \
     USB_DESCRIPTOR_TYPE_ENDPOINT,                      /* bDescriptorType: */                                                        \
     HID_OUT_EP,                                        /* bEndpointAddress: Endpoint Address (IN) */                                 \
     0x03,                                              /* bmAttributes: Interrupt endpoint */                                        \
-    WBVAL(HID_PACKET_SIZE),                            /* wMaxPacketSize: 4 Byte max */                                              \
+    WBVAL(HID_EP_MPS),                                 /* wMaxPacketSize: 4 Byte max */                                              \
     HIDRAW_INTERVAL                                    /* bInterval: Polling Interval */
 // clang-format on
 

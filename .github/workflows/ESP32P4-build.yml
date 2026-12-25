@@ -1,0 +1,57 @@
+name: Build ESP32-P4
+
+on:
+  push:
+    paths:
+      - 'projects/esp32p4/**'
+      - 'DAP/**'
+      - 'CherryRB'
+      - 'dap_main.*'
+      - 'projects/HSLink-Pro/scripts/uf2conv.py'
+      - '.github/workflows/ESP32P4-build.yml'
+  pull_request:
+    branches: [ master ]
+    paths:
+      - 'projects/esp32p4/**'
+      - 'DAP/**'
+      - 'CherryRB'
+      - 'dap_main.*'
+      - 'projects/HSLink-Pro/scripts/uf2conv.py'
+      - '.github/workflows/ESP32P4-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build_esp32p4:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # CherryUSB comes from the ESP component registry, only CherryRB is needed from git
+      - name: Checkout CherryRB
+        run: git submodule update --init CherryRB
+
+      - name: Build
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.1.1
+          target: esp32p4
+          path: 'projects/esp32p4'
+          command: idf.py build && idf.py merge-bin -o CherryDAP-esp32p4-merged.bin
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: CherryDAP-esp32p4
+          if-no-files-found: error
+          path: |
+            projects/esp32p4/build/CherryDAP.uf2
+            projects/esp32p4/build/CherryDAP-esp32p4-merged.bin
+            projects/esp32p4/build/bootloader/bootloader.bin
+            projects/esp32p4/build/partition_table/partition-table.bin
+            projects/esp32p4/build/ota_data_initial.bin
+            projects/esp32p4/build/CherryDAP.bin
+            projects/esp32p4/build/flash_args

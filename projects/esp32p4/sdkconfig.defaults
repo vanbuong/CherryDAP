@@ -1,0 +1,45 @@
+# ESP32-P4X-Function-EV-Board (ESP32-P4 chip revision v3.1+)
+CONFIG_IDF_TARGET="esp32p4"
+
+# The "X" board carries an ESP32-P4 v3.x chip. Firmware built for <v3.0 does not boot on
+# v3.x silicon, so select v3.x support explicitly instead of relying on the IDF default.
+# For the older ESP32-P4-Function-EV-Board (chip v1.x) drop these two lines.
+# CONFIG_ESP32P4_SELECTS_REV_LESS_V3 is not set
+CONFIG_ESP32P4_REV_MIN_300=y
+
+# 16 MB SPI flash, 80 MHz max on this board
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_FREERTOS_HZ=1000
+
+# Task watchdog: app_main subscribes itself and resets the chip if the DAP loop hangs
+# for 5 s. app_main busy-polls on CPU0, so the CPU0 idle task never runs and must not be
+# watched; the CPU1 idle task still is.
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+# CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 is not set
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+
+# Log output and the cherrydap> console on the USB Serial/JTAG port (the port used for flashing).
+# The board has no USB-UART bridge; UART0 (GPIO37/38) only reaches header J1.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+
+# CherryUSB: device stack on the high-speed DWC2 OTG controller
+CONFIG_CHERRYUSB=y
+CONFIG_CHERRYUSB_DEVICE=y
+CONFIG_CHERRYUSB_DEVICE_SPEED_HS=y
+CONFIG_CHERRYUSB_DEVICE_DWC2_ESP=y
+CONFIG_CHERRYUSB_DEVICE_CDC_ACM=y
+# configuration channel (hid_comm.c) and UF2 update drive (uf2_update.c)
+CONFIG_CHERRYUSB_DEVICE_HID=y
+CONFIG_CHERRYUSB_DEVICE_MSC=y
+
+# Return to the previous firmware if an update does not start
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

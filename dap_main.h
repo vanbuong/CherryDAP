@@ -19,8 +19,13 @@
 #define MSC_IN_EP  0x86
 #define MSC_OUT_EP 0x07
 
+/* a project may move the HID endpoints, e.g. if the controller has fewer IN endpoints */
+#ifndef HID_IN_EP
 #define HID_IN_EP  0x88
+#endif
+#ifndef HID_OUT_EP
 #define HID_OUT_EP 0x09
+#endif
 
 #define USBD_MAX_POWER     500
 #define USBD_LANGID_STRING 1033
@@ -39,6 +44,11 @@
 #define HID_PACKET_SIZE 1024
 #else
 #define HID_PACKET_SIZE 64
+#endif
+
+/* wMaxPacketSize of the HID endpoints; if smaller than HID_PACKET_SIZE, a report takes several packets */
+#ifndef HID_EP_MPS
+#define HID_EP_MPS HID_PACKET_SIZE
 #endif
 
 #define CONFIG_UARTRX_RINGBUF_SIZE (8 * 1024)
