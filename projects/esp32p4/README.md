@@ -183,8 +183,8 @@ select DAP-LINK as the adapter, then change the project's `DAPLink.Debug` config
 
 ### e2 studio
 
-e2 studio has no CMSIS-DAP support for RA, so start pyOCD separately, in the folder of the PyOCD package. These
-settings were only tried against a simulated target, not in e2 studio itself.
+e2 studio has no CMSIS-DAP support for RA, so start pyOCD separately, in the folder of the PyOCD package. The
+debug configuration below works with the Titan Mini board in e2 studio 26.10.1.
 
 ```bash
 pyocd gdbserver --config=pyocd.yaml -t r7ka8p1kf --persist
