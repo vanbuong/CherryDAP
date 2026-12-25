@@ -52,6 +52,7 @@
 #define DAP_UART_TX                 ((gpio_num_t)g_settings.pins.uart_tx)
 #define DAP_UART_RX                 ((gpio_num_t)g_settings.pins.uart_rx)
 
+/* Only used by DAP.c's default Set_Clock_Delay(), which swj_clock.c replaces */
 #define DAP_CPU_CLOCK 0U
 
 /* Firmware version (PROJECT_VER) for DAP_Info "Product Firmware Version"; returns length incl. NUL */

@@ -4,12 +4,15 @@
 #include <string.h>
 #include "console_cmds.h"
 #include "settings.h"
+#include "swj_clock.h"
 #include "target_ctrl.h"
+#include "uf2_update.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_console.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_system.h"
 
 static const char *TAG = "console";
@@ -33,6 +36,8 @@ static const pin_field_t pin_fields[] = {
     { "swdio_dir", offsetof(dap_pins_t, swdio_dir), "SWDIO buffer direction (optional)" },
     { "button", offsetof(dap_pins_t, button), "push button (optional)" },
     { "led_pin", offsetof(dap_pins_t, led), "WS2812 status LED (optional)" },
+    { "uart_dtr", offsetof(dap_pins_t, uart_dtr), "USB2UART DTR, active low (optional)" },
+    { "uart_rts", offsetof(dap_pins_t, uart_rts), "USB2UART RTS, active low (optional)" },
 };
 
 static const char *const reset_names[] = {
@@ -42,9 +47,6 @@ static const char *const reset_names[] = {
 };
 
 #define COUNT_OF(a) (sizeof(a) / sizeof((a)[0]))
-
-/* Settings as stored in NVS (pins, serial number and nickname apply after the next reboot) */
-static dap_settings_t s_pending;
 
 static int8_t *pin_ptr(dap_pins_t *p, const pin_field_t *f)
 {
@@ -80,19 +82,21 @@ static void print_settings(void)
 {
     char serial[SETTINGS_SERIAL_MAX_LEN + 1];
     char a[48], b[48];
+    dap_settings_t saved_cfg;
+    settings_get_saved(&saved_cfg);
     settings_get_serial(serial);
 
     printf("serial       : %s%s\n", serial, g_settings.serial[0] ? "" : " (from factory MAC)");
-    if (strcmp(s_pending.serial, g_settings.serial) != 0) {
-        printf("               saved: %s (after reboot)\n", s_pending.serial[0] ? s_pending.serial : "<from factory MAC>");
+    if (strcmp(saved_cfg.serial, g_settings.serial) != 0) {
+        printf("               saved: %s (after reboot)\n", saved_cfg.serial[0] ? saved_cfg.serial : "<from factory MAC>");
     }
     printf("nickname     : %s\n", g_settings.nickname[0] ? g_settings.nickname : "none");
-    if (strcmp(s_pending.nickname, g_settings.nickname) != 0) {
-        printf("               saved: %s (after reboot)\n", s_pending.nickname[0] ? s_pending.nickname : "none");
+    if (strcmp(saved_cfg.nickname, g_settings.nickname) != 0) {
+        printf("               saved: %s (after reboot)\n", saved_cfg.nickname[0] ? saved_cfg.nickname : "none");
     }
     for (size_t i = 0; i < COUNT_OF(pin_fields); i++) {
         int8_t active = *pin_ptr(&g_settings.pins, &pin_fields[i]);
-        int8_t saved = *pin_ptr(&s_pending.pins, &pin_fields[i]);
+        int8_t saved = *pin_ptr(&saved_cfg.pins, &pin_fields[i]);
         format_pin(a, sizeof(a), active);
         printf("%-13s: %-7s %s", pin_fields[i].name, a, pin_fields[i].what);
         if (saved != active) {
@@ -101,12 +105,12 @@ static void print_settings(void)
         }
         printf("\n");
     }
-    format_reset_mask(a, sizeof(a), s_pending.reset_mask);
+    format_reset_mask(a, sizeof(a), saved_cfg.reset_mask);
     printf("reset        : %s\n", a);
-    printf("reset_level  : %s\n", s_pending.reset_level ? "high" : "low");
-    printf("power_on     : %s (at boot)%s\n", s_pending.power_on ? "on" : "off",
+    printf("reset_level  : %s\n", saved_cfg.reset_level ? "high" : "low");
+    printf("power_on     : %s (at boot)%s\n", saved_cfg.power_on ? "on" : "off",
            target_has_power_pin() ? "" : ", no power pin set");
-    printf("led          : %s, brightness %u%%\n", s_pending.led_enable ? "on" : "off", s_pending.led_brightness);
+    printf("led          : %s, brightness %u%%\n", saved_cfg.led_enable ? "on" : "off", saved_cfg.led_brightness);
 }
 
 static void print_usage(void)
@@ -117,6 +121,7 @@ static void print_usage(void)
            "  config set nickname <text|none> appended to the USB product name (max %d chars)\n"
            "  config set <pin> <gpio|none>    pin: swclk swdio tdi tdo nreset uart_tx uart_rx\n"
            "                                  optional pins (none = unused): ntrst power swdio_dir button led_pin\n"
+           "                                  uart_dtr uart_rts\n"
            "  config set reset <list|none>    target reset methods, comma separated: nrst,por,arm_swd_soft\n"
            "  config set reset_level <low|high>  nRESET level that resets the target\n"
            "  config set power_on <on|off>    target power at boot (power pin)\n"
@@ -170,44 +175,30 @@ static bool parse_reset_list(const char *v, uint8_t *out)
 
 static bool parse_text(const char *value, char *dst, size_t max_len, const char *what)
 {
-    size_t len = strlen(value);
-    if (len == 0 || len > max_len) {
-        printf("error: %s must be 1..%u characters\n", what, (unsigned)max_len);
+    /* the console splits its arguments at spaces */
+    if (!settings_text_is_valid(value, max_len, false)) {
+        printf("error: %s must be 1..%u printable ASCII characters without spaces\n", what, (unsigned)max_len);
         return false;
-    }
-    for (size_t i = 0; i < len; i++) {
-        if (value[i] < 0x21 || value[i] > 0x7E) {
-            printf("error: %s must be printable ASCII without spaces\n", what);
-            return false;
-        }
     }
     strcpy(dst, value);
     return true;
 }
 
-static int save_pending(dap_settings_t *next)
+static int save(const dap_settings_t *next)
 {
     esp_err_t err = settings_save(next);
     if (err != ESP_OK) {
         printf("error: saving to NVS failed (%s)\n", esp_err_to_name(err));
         return 1;
     }
-    s_pending = *next;
-
-    /* settings that are safe to change while running apply right away */
-    g_settings.reset_mask = next->reset_mask;
-    g_settings.reset_level = next->reset_level;
-    g_settings.power_on = next->power_on;
-    g_settings.led_enable = next->led_enable;
-    g_settings.led_brightness = next->led_brightness;
-
     printf("saved\n");
     return 0;
 }
 
 static int config_set(const char *key, const char *value)
 {
-    dap_settings_t next = s_pending;
+    dap_settings_t next;
+    settings_get_saved(&next);
 
     if (strcmp(key, "serial") == 0) {
         if (strcmp(value, "auto") == 0) {
@@ -215,7 +206,7 @@ static int config_set(const char *key, const char *value)
         } else if (!parse_text(value, next.serial, SETTINGS_SERIAL_MAX_LEN, "serial number")) {
             return 1;
         }
-        return save_pending(&next);
+        return save(&next);
     }
     if (strcmp(key, "nickname") == 0) {
         if (strcmp(value, "none") == 0) {
@@ -223,10 +214,10 @@ static int config_set(const char *key, const char *value)
         } else if (!parse_text(value, next.nickname, SETTINGS_NICKNAME_MAX_LEN, "nickname")) {
             return 1;
         }
-        return save_pending(&next);
+        return save(&next);
     }
     if (strcmp(key, "reset") == 0) {
-        return parse_reset_list(value, &next.reset_mask) ? save_pending(&next) : 1;
+        return parse_reset_list(value, &next.reset_mask) ? save(&next) : 1;
     }
     if (strcmp(key, "reset_level") == 0) {
         if (strcmp(value, "low") == 0) {
@@ -237,13 +228,13 @@ static int config_set(const char *key, const char *value)
             printf("error: expected low or high\n");
             return 1;
         }
-        return save_pending(&next);
+        return save(&next);
     }
     if (strcmp(key, "power_on") == 0) {
-        return parse_on_off(value, &next.power_on) ? save_pending(&next) : 1;
+        return parse_on_off(value, &next.power_on) ? save(&next) : 1;
     }
     if (strcmp(key, "led") == 0) {
-        return parse_on_off(value, &next.led_enable) ? save_pending(&next) : 1;
+        return parse_on_off(value, &next.led_enable) ? save(&next) : 1;
     }
     if (strcmp(key, "led_brightness") == 0) {
         char *end = NULL;
@@ -253,7 +244,7 @@ static int config_set(const char *key, const char *value)
             return 1;
         }
         next.led_brightness = (uint8_t)v;
-        return save_pending(&next);
+        return save(&next);
     }
 
     for (size_t i = 0; i < COUNT_OF(pin_fields); i++) {
@@ -278,7 +269,7 @@ static int config_set(const char *key, const char *value)
             printf("error: %s\n", why);
             return 1;
         }
-        int ret = save_pending(&next);
+        int ret = save(&next);
         if (ret == 0) {
             printf("run 'reboot' to apply the new pin\n");
         }
@@ -297,9 +288,11 @@ static int cmd_config(int argc, char **argv)
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "reset") == 0) {
-        dap_settings_t next;
+        dap_settings_t next, saved;
         settings_set_defaults(&next);
-        int ret = save_pending(&next);
+        settings_get_saved(&saved);
+        strcpy(next.hw_ver, saved.hw_ver); /* describes the hardware, not a preference */
+        int ret = save(&next);
         if (ret == 0) {
             printf("run 'reboot' to apply the default pins, serial number and nickname\n");
         }
@@ -360,6 +353,18 @@ static int cmd_info(int argc, char **argv)
     printf("chip     : ESP32-P4 rev v%d.%d, %d cores\n", chip.revision / 100, chip.revision % 100, chip.cores);
     printf("serial   : %s\n", serial);
     printf("nickname : %s\n", g_settings.nickname[0] ? g_settings.nickname : "none");
+    printf("app slot : %s%s\n", esp_ota_get_running_partition()->label,
+           uf2_update_was_rolled_back() ? " (the last update did not start and was undone)" : "");
+    printf("max clock: %lu kHz (SWCLK/TCK)\n", (unsigned long)(swj_clock_max() / 1000U));
+    return 0;
+}
+
+static int cmd_update(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    printf("rebooting into update mode, copy a .uf2 file to the USB drive\n");
+    uf2_update_request(UF2_REASON_CONSOLE);
     return 0;
 }
 
@@ -381,8 +386,6 @@ static int cmd_reboot(int argc, char **argv)
 
 void console_cmds_start(void)
 {
-    s_pending = g_settings;
-
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
     repl_config.prompt = "cherrydap>";
@@ -398,6 +401,7 @@ void console_cmds_start(void)
         { .command = "config", .help = "Show or change the saved settings, 'config help' for usage", .func = cmd_config },
         { .command = "target", .help = "Reset the target or switch its power, 'target help' for usage", .func = cmd_target },
         { .command = "info", .help = "Firmware version, chip, serial number", .func = cmd_info },
+        { .command = "update", .help = "Reboot into update mode: USB drive that accepts a .uf2 firmware file", .func = cmd_update },
         { .command = "download", .help = "Reboot into ROM download mode (flash over the USB Serial/JTAG port)", .func = cmd_download },
         { .command = "reboot", .help = "Restart the probe (applies saved settings)", .func = cmd_reboot },
     };

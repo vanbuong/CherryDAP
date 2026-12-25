@@ -21,6 +21,7 @@ static const color_t COLOR_GREEN = { 0, 255, 0 };
 static led_strip_handle_t s_strip;
 static volatile bool s_connected;
 static volatile bool s_running;
+static bool s_update_mode;
 static int64_t s_last_refresh;
 
 void status_led_set_connected(bool on)
@@ -31,6 +32,32 @@ void status_led_set_connected(bool on)
 void status_led_set_running(bool on)
 {
     s_running = on;
+}
+
+void status_led_set_update_mode(void)
+{
+    s_update_mode = true;
+}
+
+/* hue 0..359, full saturation */
+static color_t rainbow(uint32_t hue)
+{
+    uint8_t up = (uint8_t)((hue % 60) * 255 / 60);
+    uint8_t down = 255 - up;
+    switch (hue / 60) {
+        case 0:
+            return (color_t){ 255, up, 0 };
+        case 1:
+            return (color_t){ down, 255, 0 };
+        case 2:
+            return (color_t){ 0, 255, up };
+        case 3:
+            return (color_t){ 0, down, 255 };
+        case 4:
+            return (color_t){ up, 0, 255 };
+        default:
+            return (color_t){ 255, 0, down };
+    }
 }
 
 static uint8_t lerp_u8(uint8_t a, uint8_t b, float t)
@@ -93,7 +120,9 @@ void status_led_handle(void)
     float brightness = g_settings.led_brightness;
     color_t c;
 
-    if (s_running) {
+    if (s_update_mode) {
+        c = scale(rainbow((ms / 6) % 360), brightness);
+    } else if (s_running) {
         /* breathing blue, 2 s period */
         float t = (float)(ms % 2000) / 2000.0f;
         float breath = (sinf(2.0f * (float)M_PI * t - (float)M_PI / 2.0f) + 1.0f) / 2.0f;

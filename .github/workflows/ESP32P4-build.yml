@@ -7,6 +7,7 @@ on:
       - 'DAP/**'
       - 'CherryRB'
       - 'dap_main.*'
+      - 'projects/HSLink-Pro/scripts/uf2conv.py'
       - '.github/workflows/ESP32P4-build.yml'
   pull_request:
     branches: [ master ]
@@ -15,6 +16,7 @@ on:
       - 'DAP/**'
       - 'CherryRB'
       - 'dap_main.*'
+      - 'projects/HSLink-Pro/scripts/uf2conv.py'
       - '.github/workflows/ESP32P4-build.yml'
   workflow_dispatch:
 
@@ -46,8 +48,10 @@ jobs:
           name: CherryDAP-esp32p4
           if-no-files-found: error
           path: |
+            projects/esp32p4/build/CherryDAP.uf2
             projects/esp32p4/build/CherryDAP-esp32p4-merged.bin
             projects/esp32p4/build/bootloader/bootloader.bin
             projects/esp32p4/build/partition_table/partition-table.bin
+            projects/esp32p4/build/ota_data_initial.bin
             projects/esp32p4/build/CherryDAP.bin
             projects/esp32p4/build/flash_args

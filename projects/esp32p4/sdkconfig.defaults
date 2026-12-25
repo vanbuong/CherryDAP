@@ -37,3 +37,9 @@ CONFIG_CHERRYUSB_DEVICE=y
 CONFIG_CHERRYUSB_DEVICE_SPEED_HS=y
 CONFIG_CHERRYUSB_DEVICE_DWC2_ESP=y
 CONFIG_CHERRYUSB_DEVICE_CDC_ACM=y
+# configuration channel (hid_comm.c) and UF2 update drive (uf2_update.c)
+CONFIG_CHERRYUSB_DEVICE_HID=y
+CONFIG_CHERRYUSB_DEVICE_MSC=y
+
+# Return to the previous firmware if an update does not start
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y

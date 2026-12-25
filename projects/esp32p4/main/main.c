@@ -12,6 +12,9 @@
 #include "target_ctrl.h"
 #include "button.h"
 #include "status_led.h"
+#include "hid_comm.h"
+#include "swj_clock.h"
+#include "uf2_update.h"
 
 static const char *TAG = "cherrydap";
 
@@ -37,13 +40,25 @@ void app_main(void)
              g_settings.pins.ntrst, g_settings.pins.power, g_settings.pins.swdio_dir,
              g_settings.pins.button, g_settings.pins.led);
 
-    target_ctrl_init();
+    if (uf2_update_was_rolled_back()) {
+        ESP_LOGW(TAG, "the last firmware update did not start, running the previous version");
+    }
+
     status_led_init();
+
+    uf2_reason_t update_reason = uf2_update_take_request();
+    if (update_reason != UF2_REASON_NONE) {
+        button_init(true);
+        uf2_update_run(update_reason); /* does not return */
+    }
+
+    target_ctrl_init();
+    swj_clock_init(); /* before chry_dap_init(), which sets the default clock */
 
     /* chry_dap_init() sets up the USB<->UART ring buffers used by the UART RX task */
     chry_dap_init(0, ESP_USBD_BASE);
     uartx_preinit();
-    button_init();
+    button_init(false);
     console_cmds_start();
 
     /* Task watchdog: the chip resets if the DAP loop stops running for
@@ -54,8 +69,10 @@ void app_main(void)
     while (1) {
         chry_dap_handle();
         chry_dap_usb2uart_handle();
-        /* button / console requests run here, between DAP commands */
+        /* button, console and HID requests run here, between DAP commands */
         target_ctrl_handle();
+        hid_comm_handle();
+        uf2_update_handle();
         status_led_handle();
 
         /* feed the watchdog every 100 ms, not on every pass of this hot loop */

@@ -1,4 +1,7 @@
-# Name,   Type, SubType, Offset,  Size, Flags
-nvs,      data, nvs,     0x9000,  0x6000,
-phy_init, data, phy,     0xf000,  0x1000,
-factory,  app,  factory, 0x10000, 2M,
+# Name,   Type, SubType, Offset,   Size, Flags
+# Two app slots: a UF2 update goes to the one that is not running. Their size is also set in
+# main/bootuf2_config.h (CONFIG_BOOTUF2_FLASHMAX).
+nvs,      data, nvs,     0x9000,   0x6000,
+otadata,  data, ota,     0xf000,   0x2000,
+ota_0,    app,  ota_0,   0x20000,  2M,
+ota_1,    app,  ota_1,   0x220000, 2M,

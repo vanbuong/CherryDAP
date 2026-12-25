@@ -41,8 +41,42 @@ static void uart_rx_task(void *arg)
     }
 }
 
+/* DTR and RTS are active low at the pin, like on any USB-to-UART adapter */
+static void modem_line_init(int pin)
+{
+    if (pin != PIN_NONE) {
+        dap_gpio_setup(pin);
+        gpio_write(pin, 1U);
+        gpio_set_mode(pin, GPIO_OUTPUT_MODE);
+    }
+}
+
+static void modem_line_set(int pin, bool active)
+{
+    if (pin != PIN_NONE) {
+        gpio_write(pin, active ? 0U : 1U);
+    }
+}
+
+void usbd_cdc_acm_set_dtr(uint8_t busid, uint8_t intf, bool dtr)
+{
+    (void)busid;
+    (void)intf;
+    modem_line_set(g_settings.pins.uart_dtr, dtr);
+}
+
+void usbd_cdc_acm_set_rts(uint8_t busid, uint8_t intf, bool rts)
+{
+    (void)busid;
+    (void)intf;
+    modem_line_set(g_settings.pins.uart_rts, rts);
+}
+
 void uartx_preinit(void)
 {
+    modem_line_init(g_settings.pins.uart_dtr);
+    modem_line_init(g_settings.pins.uart_rts);
+
     struct cdc_line_coding line_coding = {
         .dwDTERate = 115200,
         .bCharFormat = 0,

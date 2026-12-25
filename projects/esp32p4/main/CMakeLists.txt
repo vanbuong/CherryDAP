@@ -12,6 +12,12 @@ set(SOURCES
     "button.c"
     "status_led.c"
     "usb_strings.c"
+    "swj_clock.c"
+    "swj_clock_calc.c"
+    "hid_comm.c"
+    "hid_usb.c"
+    "uf2_update.c"
+    "bootuf2.c"
     "CJTAG_DP.c"
     "swd_host.c"
     "../../../dap_main.c"
@@ -28,6 +34,6 @@ set(include_dirs
 
 idf_component_register(SRCS ${SOURCES}
                        INCLUDE_DIRS ${include_dirs}
-                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer nvs_flash console esp_app_format
+                       REQUIRES esp_driver_gpio esp_driver_uart esp_timer nvs_flash console esp_app_format app_update esp_partition
                        WHOLE_ARCHIVE)
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-const-variable -Wno-format -Wno-format-truncation -Wno-incompatible-pointer-types -Wno-maybe-uninitialized -Wno-type-limits)

@@ -1,6 +1,7 @@
 #include "button.h"
 #include "settings.h"
 #include "target_ctrl.h"
+#include "uf2_update.h"
 #include "gpio.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -25,23 +26,42 @@ static btn_state_t s_state;
 static bool s_pressed;
 static uint8_t s_debounce;
 static uint32_t s_ticks;
+static bool s_update_mode;
+
+static void leave_update_mode(void)
+{
+    ESP_LOGI(TAG, "leaving update mode");
+    esp_restart();
+}
 
 static void on_single(void)
 {
+    if (s_update_mode) {
+        leave_update_mode();
+        return;
+    }
     ESP_LOGI(TAG, "single click: reset target");
     target_request_reset(0);
 }
 
 static void on_double(void)
 {
+    if (s_update_mode) {
+        leave_update_mode();
+        return;
+    }
     ESP_LOGI(TAG, "double click: enter ROM download mode");
     system_enter_download_mode();
 }
 
 static void on_long(void)
 {
-    ESP_LOGI(TAG, "long press: restart probe");
-    esp_restart();
+    if (s_update_mode) {
+        leave_update_mode();
+        return;
+    }
+    ESP_LOGI(TAG, "long press: enter update mode");
+    uf2_update_request(UF2_REASON_BUTTON);
 }
 
 static void button_poll(void *arg)
@@ -99,8 +119,9 @@ static void button_poll(void *arg)
     }
 }
 
-void button_init(void)
+void button_init(bool update_mode)
 {
+    s_update_mode = update_mode;
     if (g_settings.pins.button == PIN_NONE) {
         return;
     }

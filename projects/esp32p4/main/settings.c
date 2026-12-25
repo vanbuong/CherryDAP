@@ -5,6 +5,8 @@
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_mac.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -27,6 +29,9 @@ static const char *NVS_NAMESPACE = "cherrydap";
 
 dap_settings_t g_settings;
 
+static dap_settings_t s_saved;
+static SemaphoreHandle_t s_lock; /* protects s_saved and the NVS write sequence */
+
 typedef struct {
     const char *key;
     size_t offset;
@@ -45,6 +50,8 @@ static const pin_key_t pin_keys[] = {
     { "pin_swdio_dir", offsetof(dap_pins_t, swdio_dir) },
     { "pin_button", offsetof(dap_pins_t, button) },
     { "pin_led", offsetof(dap_pins_t, led) },
+    { "pin_uart_dtr", offsetof(dap_pins_t, uart_dtr) },
+    { "pin_uart_rts", offsetof(dap_pins_t, uart_rts) },
 };
 
 typedef struct {
@@ -77,6 +84,8 @@ void settings_set_defaults(dap_settings_t *s)
     s->pins.swdio_dir = PIN_NONE;
     s->pins.button = DEFAULT_PIN_BUTTON;
     s->pins.led = PIN_NONE;
+    s->pins.uart_dtr = PIN_NONE;
+    s->pins.uart_rts = PIN_NONE;
     s->reset_mask = 1U << RESET_NRST;
     s->reset_level = 0;
     s->power_on = true;
@@ -162,9 +171,13 @@ static void settings_load(nvs_handle_t nvs, dap_settings_t *s)
     if (nvs_get_str(nvs, "nickname", s->nickname, &len) != ESP_OK) {
         s->nickname[0] = '\0';
     }
+    len = sizeof(s->hw_ver);
+    if (nvs_get_str(nvs, "hw_ver", s->hw_ver, &len) != ESP_OK) {
+        s->hw_ver[0] = '\0';
+    }
 }
 
-esp_err_t settings_init(void)
+static esp_err_t load_from_nvs(void)
 {
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -203,7 +216,39 @@ esp_err_t settings_init(void)
     return ESP_OK;
 }
 
-esp_err_t settings_save(const dap_settings_t *s)
+esp_err_t settings_init(void)
+{
+    s_lock = xSemaphoreCreateMutex();
+    if (s_lock == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = load_from_nvs();
+    s_saved = g_settings;
+    return err;
+}
+
+void settings_get_saved(dap_settings_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_saved;
+    xSemaphoreGive(s_lock);
+}
+
+bool settings_text_is_valid(const char *text, size_t max_len, bool allow_space)
+{
+    size_t len = strlen(text);
+    if (len == 0 || len > max_len) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] < (allow_space ? 0x20 : 0x21) || text[i] > 0x7E) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static esp_err_t save_to_nvs(const dap_settings_t *s)
 {
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
@@ -224,8 +269,29 @@ esp_err_t settings_save(const dap_settings_t *s)
         err = nvs_set_str(nvs, "nickname", s->nickname);
     }
     if (err == ESP_OK) {
+        err = nvs_set_str(nvs, "hw_ver", s->hw_ver);
+    }
+    if (err == ESP_OK) {
         err = nvs_commit(nvs);
     }
     nvs_close(nvs);
+    return err;
+}
+
+esp_err_t settings_save(const dap_settings_t *s)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    esp_err_t err = save_to_nvs(s);
+    if (err == ESP_OK) {
+        s_saved = *s;
+
+        /* safe to change while running; pins, serial number and nickname wait for the next boot */
+        g_settings.reset_mask = s->reset_mask;
+        g_settings.reset_level = s->reset_level;
+        g_settings.power_on = s->power_on;
+        g_settings.led_enable = s->led_enable;
+        g_settings.led_brightness = s->led_brightness;
+    }
+    xSemaphoreGive(s_lock);
     return err;
 }
