@@ -1,8 +1,9 @@
 # ESP32-P4 (ESP32-P4X-Function-EV-Board)
 
 CherryDAP port for the ESP32-P4, written for the **ESP32-P4X-Function-EV-Board**
-(ESP32-P4 chip revision v3.1+, 16 MB flash, 32 MB PSRAM). It builds in CI, but has not been verified on
-a real board yet.
+(ESP32-P4 chip revision v3.1+, 16 MB flash, 32 MB PSRAM). SWD download and debugging have been used on real
+hardware with a [Renesas RA8P1 target](#debugging-a-renesas-ra8p1); JTAG, cJTAG, the UART bridge and the
+firmware update have not been verified on a real board yet.
 
 - CMSIS-DAP v2 (WinUSB) on the **USB 2.0 High-Speed** OTG controller (512-byte packets)
 - SWD, JTAG and **cJTAG** (IEEE 1149.7, 2-wire TCKC/TMSC; ported from HSLink-Pro)
@@ -147,6 +148,60 @@ goes back to the previous one; `info` reports that. `INFO_UF2.TXT` on the drive 
 and whether the last file was rejected. Settings are kept.
 
 Only use the `CherryDAP.uf2` made by this project: the output of `idf.py uf2` has another block layout.
+
+## Debugging a Renesas RA8P1
+
+Tested with an RT-Thread Titan Mini board (R7KA8P1KF, Cortex-M85 + M33) over SWD, with RT-Thread Studio and
+its PyOCD package 0.3.2 (pyOCD 0.45.1).
+
+| Signal | Probe J1    | Titan Mini J6 |
+|--------|-------------|---------------|
+| SWDIO  | 12 (GPIO22) | 2             |
+| SWCLK  | 11 (GPIO21) | 4             |
+| GND    | 14          | 3             |
+| nRESET | 16 (GPIO5)  | 10            |
+
+Power both boards from their own USB port and leave J6 pin 1 (+3V3) open. The RA8P1 allows at most 25 MHz SWCLK.
+
+Two settings are needed, whichever IDE is used:
+
+1. **Reset the chip before the download** (`monitor reset halt` before `load`). If the old program was only
+   halted, the download stops with `target was not halted as expected after calling flash algorithm routine
+   (IPSR=3)` and leaves the flash erased.
+2. **Use GDB 13 or older.** GDB 14.2 (in the Arm GNU Toolchain 13.3), 15 and 16 crash on the ELF files of the
+   Titan Mini projects as soon as a breakpoint is set: the connection closes right after the download. GDB 10.1
+   from RT-Thread's toolchain package 10.2.1 works. Only the debugger has to change, keep building with 13.3.
+
+### RT-Thread Studio
+
+Install PyOCD 0.3.2 (0.2.9 is the first version that knows the RA8P1) and
+GNU_Tools_for_ARM_Embedded_Processors 10.2.1 in the SDK Manager. The sample projects are preset to J-Link, so
+select DAP-LINK as the adapter, then change the project's `DAPLink.Debug` configuration:
+
+- Startup tab, Initial Reset: type `halt`. The preset `init` is not a pyOCD reset type, so no reset happens.
+- Debugger tab, GDB client executable: the full path of `arm-none-eabi-gdb.exe` in the 10.2.1 package.
+
+### e2 studio
+
+e2 studio has no CMSIS-DAP support for RA, so start pyOCD separately, in the folder of the PyOCD package. These
+settings were only tried against a simulated target, not in e2 studio itself.
+
+```bash
+pyocd gdbserver --config=pyocd.yaml -t r7ka8p1kf --persist
+```
+
+Create a **GDB Hardware Debugging** configuration (not *Renesas GDB Hardware Debugging*):
+
+- Debugger tab: GDB from the 10.2.1 toolchain package, remote target `Generic TCP/IP`, `localhost`, port `3333`.
+- Startup tab: Reset and Halt off, Load image and Load symbols on, breakpoint at `main`, Resume on.
+- Initialization Commands: `set mem inaccessible-by-default off` and `monitor reset halt`, one per line.
+- Run Commands: `monitor reset halt`.
+
+### Messages that can be ignored
+
+- `Exception in thread load-svd`: pyOCD cannot parse the register description file of the Renesas pack.
+- `Error probing AP#2 ... WAIT ACK`: the Cortex-M33 is off until the application starts it.
+- `Board ID ... is not recognized` and `Invalid coresight component`.
 
 ## Not available on this board
 
